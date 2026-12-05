@@ -63,10 +63,11 @@ NVIDIA 610.88.
 
 ## Ryzen 7 5700X + RTX 4080 SUPER (Ubuntu Linux)
 
-Хост `x5700-rtx4080s`: **AMD Ryzen 7 5700X**, 8 ядер / 16 потоков, 121 ГиБ RAM. Ускоритель — **GeForce RTX 4080 SUPER 16 ГБ** (16 376 МиБ), драйвер NVIDIA 595.99.02; ОС Ubuntu 26.04.1 LTS.
+Хост `x5700-rtx4080s`: **AMD Ryzen 7 5700X**, 8 ядер / 16 потоков, 121 ГиБ RAM. Ускоритель — **GeForce RTX 4080 SUPER 16 ГБ** (16 376 МиБ), драйвер NVIDIA 595.99.02 в ноябрьских прогонах и 620.70.10 в прогоне Qwen4; ОС Ubuntu 26.04.1 LTS.
 
 | Дата | Модель и квант | Использование GPU / backend | Верно | GSM8K | ARC | MMLU | JSON | Контекст | Ошибки / усечения | Decode backend, ток/с | Cold prefill backend, ток/с (16K / 64K / 128K / 180K) | Время | Сводка |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|
+| 2026-12-05 | Qwen4-35B-A3B **UD-Q4_K_XL** | RTX 4080 SUPER; PolyStrata 0.1.66, CUDA 13, MTP, контекст 262k | 🟩 258/266 (96,99%) | 🟩 97/100 | 🟩 98/100 | 🟩 47/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | 181.5 | 2674.0 / 2745.9 / 2598.1 / 2474.3 | 16:41 | [отчёт](runs/2026-12-05-qwen4-polystrata-expanded/README.md) · [JSON](runs/2026-12-05-qwen4-polystrata-expanded/summary-qwen4-35b-a3b-ud-q4_k_xl.json) · [prefill](runs/2026-12-05-qwen4-polystrata-expanded/prefill-qwen4-35b-a3b-ud-q4_k_xl.jsonl) |
 | 2026-11-04 | Qwen3.8 Flash-Next **GSQ-RCO IQ3_S** | RTX 4080 SUPER; Strata 0.2.10, CUDA, MTP, KV int8 (32K resident), контекст 262k | 🟩 261/266 (98,12%)²² | 🟩 98/100 | 🟩 98/100 | 🟩 49/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | 103.5 | 3348.3 / 3258.0 / 3162.9 / 3055.5 | 28:09 | [отчёт](runs/2026-11-04-strata-iq3s-linux-expanded/README.md) · [JSON](runs/2026-11-04-strata-iq3s-linux-expanded/summary-strata-iq3s-linux.json) · [prefill](runs/2026-11-04-strata-iq3s-linux-expanded/prefill-strata-iq3s-linux.jsonl) |
 | 2026-11-04 | Qwen3.8 Flash-Next **GSQ-RCO IQ3_S** | RTX 4080 SUPER; Strata 0.2.10, CUDA, MTP, gpu-unlock 2.0.0, KV int8 (32K resident), контекст 262k | 🟩 260/266 (97,74%) | 🟩 98/100 | 🟨 97/100 | 🟩 49/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | 102.4 | 3579.3 / 3484.5 / 3350.3 / 3230.4 | 26:07 | [отчёт](runs/2026-11-04-strata-iq3s-linux-gpu-unlock-expanded/README.md) · [JSON](runs/2026-11-04-strata-iq3s-linux-gpu-unlock-expanded/summary-strata-iq3s-linux-gpu-unlock.json) · [prefill](runs/2026-11-04-strata-iq3s-linux-gpu-unlock-expanded/prefill-strata-iq3s-linux-gpu-unlock.jsonl) |
 
