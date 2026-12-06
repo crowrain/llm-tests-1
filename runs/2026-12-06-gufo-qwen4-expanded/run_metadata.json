@@ -1,0 +1,42 @@
+{
+  "date": "2026-12-06",
+  "timezone": "Europe/Moscow",
+  "host": {
+    "name": "MS-S1 MAX",
+    "os": "Ubuntu 26.04.1 LTS",
+    "kernel": "7.0.0-44-generic",
+    "cpu": "AMD Ryzen AI MAX+ 395, 16 cores / 32 threads",
+    "system_memory": "128 GB shared unified memory",
+    "swap": "8 GB",
+    "gpu": "AMD Radeon 8060S (gfx1151)",
+    "gpu_note": "Only gfx1151 was used; RX 9070 XT was not part of this run."
+  },
+  "inference": {
+    "model": "Qwen4-35B-A3B UD-Q4_K_XL (Unsloth)",
+    "backend": "Gufo 0.40.0, ROCm, llama-swap v272",
+    "gufo_build": "37f2000f4a46aea9a63e481c1fa26c7b014d4f21",
+    "mtp": true,
+    "max_context": 262144,
+    "sessions": 1
+  },
+  "benchmark": {
+    "repository": "https://github.com/crowrain/llm-tests-1",
+    "harness_revision": "a76efc4f6b321a55d7bd756d266bb4dbfb6ca1a4",
+    "profile": "expanded",
+    "fixtures_file_sha256": "1e432450dc8b895ee51b07776100c0bbb1caf00cf396c8df8625e6a0ed0bcb87",
+    "fixtures_content_sha256": "264f93d457e08fd4522d2944813f11cf66805f2c6469ca34070566f8d5f48337",
+    "probe_sha256": "6e670718238961bba0d985dda4122f6a745bd70d07539d678eefb858b6a17f81",
+    "cases": 266,
+    "prefill_requests": 30,
+    "request_options": {
+      "temperature": 0,
+      "top_p": 1,
+      "seed": 20260926,
+      "reasoning_effort": "medium",
+      "concurrency": 1,
+      "system_sha256": "0dbe0ad3e7e2fc9d01082ca5096345546a0074157d071e07b07aa8fb012d1563"
+    },
+    "run_id": "cf01c872-02c0-4cdb-8980-661037fe6219",
+    "elapsed_seconds": 1210.6158373089274
+  }
+}
