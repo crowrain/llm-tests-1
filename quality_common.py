@@ -467,12 +467,30 @@ def model_filename(model: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]", "_", model)
 
 
-def median_timing(records: list[dict[str, Any]], key: str) -> float | None:
+def timing_values(records: list[dict[str, Any]], key: str) -> list[float]:
     # A get() default only covers a *missing* key: a server (or an older results file being
     # resumed) may carry "timings" as an explicit null, which the default would let through.
     values = [r["timings"].get(key) for r in records if isinstance(r.get("timings"), dict)]
-    values = [value for value in values if isinstance(value, (int, float)) and value > 0]
+    return [value for value in values if isinstance(value, (int, float)) and value > 0]
+
+
+def median_timing(records: list[dict[str, Any]], key: str) -> float | None:
+    values = timing_values(records, key)
     return statistics.median(values) if values else None
+
+
+def percentile_timing(records: list[dict[str, Any]], key: str, q: float) -> float | None:
+    """Linear-interpolation percentile over positive backend timing values, q in [0, 1].
+
+    A median alone hides the slow tail; p5/p95 show the spread of a run.
+    """
+    values = sorted(timing_values(records, key))
+    if not values:
+        return None
+    position = (len(values) - 1) * q
+    low = int(position)
+    high = min(low + 1, len(values) - 1)
+    return values[low] + (values[high] - values[low]) * (position - low)
 
 
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -513,6 +531,13 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     result["wrong_and_truncated"] = sum(1 for r in clean if r.get("truncated") and not r["correct"])
     result["wrong_and_complete"] = sum(1 for r in clean if not r.get("truncated") and not r["correct"])
     result["median_decode_tps"] = median_timing(records, "predicted_per_second")
+    result["decode_tps_p5"] = percentile_timing(records, "predicted_per_second", 0.05)
+    result["decode_tps_p95"] = percentile_timing(records, "predicted_per_second", 0.95)
+    # TTFT without streaming is the backend prompt-processing time: everything before the
+    # first token. A wall-clock TTFT would need streaming responses, which the harness
+    # does not use; prompt_ms is available in every backend timings block seen so far.
+    result["median_ttft_ms"] = median_timing(records, "prompt_ms")
+    result["ttft_ms_p95"] = percentile_timing(records, "prompt_ms", 0.95)
     return result
 
 

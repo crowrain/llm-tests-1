@@ -8,6 +8,14 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Latency percentiles and TTFT
+
+- Summaries and comparisons now report decode p5/p95 alongside the median and a
+  TTFT figure (`median_ttft_ms`, `ttft_ms_p95`) built from the backend `prompt_ms`.
+  TTFT here is prompt processing before the first token; a wall-clock TTFT would
+  need streaming. Percentiles use linear interpolation and skip degenerate timing
+  records, so old results files resume and compare unchanged (`9561a66`).
+
 ### Paired comparison
 
 - `compare_quality.py` now answers whether an accuracy delta is statistically

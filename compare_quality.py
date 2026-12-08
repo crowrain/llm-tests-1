@@ -292,9 +292,19 @@ def render(
         cat_acc_b = quality_accuracy(cat_b) if isinstance(cat_b, dict) else None
         lines.append(row(category, _pct(cat_acc_a), _pct(cat_acc_b), _pp(cat_acc_a, cat_acc_b)))
     lines.append("")
-    lines.append("Decode speed (backend median)")
+    lines.append("Decode speed (backend) and TTFT (prompt processing)")
     dec_a, dec_b = s_a.get("median_decode_tps"), s_b.get("median_decode_tps")
     lines.append(row("decode tps", _num(dec_a), _num(dec_b), _rel(dec_a, dec_b)))
+    for label, key in (
+        ("decode p5", "decode_tps_p5"),
+        ("decode p95", "decode_tps_p95"),
+        ("TTFT median ms", "median_ttft_ms"),
+        ("TTFT p95 ms", "ttft_ms_p95"),
+    ):
+        value_a, value_b = s_a.get(key), s_b.get(key)
+        if value_a is None and value_b is None:
+            continue
+        lines.append(row(label, _num(value_a), _num(value_b), _rel(value_a, value_b)))
     buckets = ("<512", "16K", "64K", "128K", "180K/262K")
     if s_a.get("prefill_by_length") or s_b.get("prefill_by_length"):
         lines.extend(("", "Prefill by input length (one output token; observed cache state)"))
@@ -357,6 +367,10 @@ def as_json(
                 "errors",
                 "answer_empty",
                 "median_decode_tps",
+                "decode_tps_p5",
+                "decode_tps_p95",
+                "median_ttft_ms",
+                "ttft_ms_p95",
             )
         }
 
