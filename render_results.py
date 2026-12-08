@@ -29,6 +29,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
+
 BUCKETS = ("16K", "64K", "128K", "180K/262K")
 CATEGORIES = ("gsm8k", "arc_challenge", "mmlu", "instruction_json")
 
