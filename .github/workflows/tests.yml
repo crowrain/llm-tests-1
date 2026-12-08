@@ -7,7 +7,9 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned runner: ubuntu-latest moved to 26.04, whose setup-python cache has no
+    # 3.9 build, so the minimum-supported job failed before running any test.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
