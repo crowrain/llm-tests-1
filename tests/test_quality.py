@@ -1706,5 +1706,76 @@ class PairedComparisonTests(unittest.TestCase):
         self.assertIsNone(cq.as_json("a", summary, "b", summary)["paired"])
 
 
+class LatencyPercentileTests(unittest.TestCase):
+    """Percentiles show the tail a median hides; TTFT is the backend prompt time."""
+
+    def timed_records(self, decode: list[float], prompt_ms: list[float]) -> list[dict]:
+        return [
+            {
+                "id": f"c{i}", "category": "gsm8k", "correct": True, "truncated": False,
+                "answer_empty": False, "elapsed_seconds": 1.0,
+                "timings": {"predicted_per_second": d, "prompt_ms": p},
+            }
+            for i, (d, p) in enumerate(zip(decode, prompt_ms))
+        ]
+
+    def test_percentile_linear_interpolation(self):
+        records = self.timed_records([1, 2, 3, 4], [1, 2, 3, 4])
+        self.assertAlmostEqual(qc.percentile_timing(records, "predicted_per_second", 0.05), 1.15)
+        self.assertAlmostEqual(qc.percentile_timing(records, "predicted_per_second", 0.95), 3.85)
+        self.assertAlmostEqual(qc.percentile_timing(records, "predicted_per_second", 0.5), 2.5)
+
+    def test_single_value_is_every_percentile(self):
+        records = self.timed_records([42.0], [42.0])
+        for q in (0.0, 0.05, 0.5, 0.95, 1.0):
+            self.assertEqual(qc.percentile_timing(records, "predicted_per_second", q), 42.0)
+
+    def test_degenerate_timings_are_ignored(self):
+        records = [
+            {"timings": None},
+            {"timings": {}},
+            {"timings": {"predicted_per_second": -5}},
+            {"timings": {"predicted_per_second": "fast"}},
+            {},
+        ]
+        self.assertIsNone(qc.percentile_timing(records, "predicted_per_second", 0.95))
+        self.assertIsNone(qc.median_timing(records, "prompt_ms"))
+
+    def test_summarize_reports_decode_percentiles_and_ttft(self):
+        records = self.timed_records([10, 20, 30, 40], [100, 200, 300, 400])
+        summary = qc.summarize(records)
+        self.assertAlmostEqual(summary["median_decode_tps"], 25.0)
+        self.assertAlmostEqual(summary["decode_tps_p5"], 11.5)
+        self.assertAlmostEqual(summary["decode_tps_p95"], 38.5)
+        self.assertAlmostEqual(summary["median_ttft_ms"], 250.0)
+        self.assertAlmostEqual(summary["ttft_ms_p95"], 385.0)
+
+    def test_summarize_without_timings_keeps_null_fields(self):
+        summary = qc.summarize(SummaryTests.make_records(self))
+        for key in ("decode_tps_p5", "decode_tps_p95", "median_ttft_ms", "ttft_ms_p95"):
+            self.assertIsNone(summary[key])
+
+    def test_compare_render_shows_latency_rows_only_when_present(self):
+        a = CompareTests.make_summary(self, "a", 0.5, 10.0)
+        b = CompareTests.make_summary(self, "b", 0.5, 10.0)
+        self.assertNotIn("TTFT median ms", cq.render("a", a, "b", b))
+        a.update({"decode_tps_p5": 8.0, "decode_tps_p95": 12.0, "median_ttft_ms": 200.0, "ttft_ms_p95": 400.0})
+        b.update({"decode_tps_p5": 4.0, "decode_tps_p95": 12.0, "median_ttft_ms": 100.0, "ttft_ms_p95": 200.0})
+        text = cq.render("a", a, "b", b)
+        self.assertIn("decode p5", text)
+        self.assertIn("-50.0%", text)  # decode p5: (4 − 8) / 8
+        self.assertIn("TTFT median ms", text)
+        self.assertIn("TTFT p95 ms", text)
+
+    def test_compare_json_carries_latency_fields(self):
+        a = CompareTests.make_summary(self, "a", 0.5, 10.0)
+        a.update({"decode_tps_p5": 8.0, "decode_tps_p95": 12.0, "median_ttft_ms": 200.0, "ttft_ms_p95": 400.0})
+        b = CompareTests.make_summary(self, "b", 0.5, 10.0)
+        data = cq.as_json("a", a, "b", b)
+        self.assertEqual(data["a"]["decode_tps_p5"], 8.0)
+        self.assertEqual(data["a"]["median_ttft_ms"], 200.0)
+        self.assertIsNone(data["b"]["decode_tps_p5"])
+
+
 if __name__ == "__main__":
     unittest.main()

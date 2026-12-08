@@ -147,7 +147,8 @@ runs/2026-09-27/
   fixtures.json              the pinned cases (version + profile header + cases), reused by later models
   results-<label>.jsonl      one record per case, full content kept
   prefill-<label>.jsonl      separate, unscored prefill probes and token/time counters
-  summary-<label>.json       accuracy, length-specific prefill, decode, elapsed time
+  summary-<label>.json       accuracy, length-specific prefill, decode (median + p5/p95),
+                             TTFT (backend prompt time, median + p95), elapsed time
 ```
 
 A run never discards recorded cases by accident. `results-<label>.jsonl` is replaced only
@@ -203,7 +204,9 @@ python3 compare_quality.py runs/a/summary-model-a.json runs/b/summary-model-b.js
 ```
 
 It prints overall and per-category accuracy with the delta (second model minus first),
-truncation and error counts, backend decode speed, and cold/cached prefill by input
+truncation and error counts, backend decode speed (median plus p5/p95), TTFT (the backend
+`prompt_ms`, i.e. prompt processing before the first token — a wall-clock TTFT would need
+streaming), and cold/cached prefill by input
 length. Quality deltas use
 `accuracy_excluding_errors`; request accuracy remains visible separately. Summaries carry a
 profile and SHA-256 identities for the full fixtures, actual scored selection and system
@@ -306,7 +309,7 @@ their own labels, so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, concurrency, interleave) helpers are covered by
-157 stdlib-only regression tests (no endpoint and no network needed — the request
+164 stdlib-only regression tests (no endpoint and no network needed — the request
 layer is mocked, including the markdown, degenerate-response and fixture-header
 regressions above):
 
