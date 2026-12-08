@@ -8,6 +8,15 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Results table integrity
+
+- `render_results.py` generates RESULTS.md rows from `summary-<label>.json`
+  (`row <run-dir>`, only the model/backend prose is left as a TODO) and verifies
+  every published row against its summary (`--check`): scores, percent, error and
+  truncation counts, decode, cold prefill per length. Composite multi-run rows are
+  reported and skipped; a missing summary link is an error. A new CI job runs the
+  check on every push and pull request (`78d25e1`).
+
 ### Latency percentiles and TTFT
 
 - Summaries and comparisons now report decode p5/p95 alongside the median and a

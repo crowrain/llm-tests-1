@@ -49,3 +49,20 @@ jobs:
 
       - name: Lint
         run: ruff check .
+
+  # RESULTS.md is curated prose, but every number in it must match the linked
+  # summary-<label>.json; a hand edit that disagrees fails here, not in a reader's
+  # spreadsheet. Stdlib only, no endpoint and no network beyond the checkout.
+  results:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Verify results tables against summaries
+        run: python3 render_results.py --check
