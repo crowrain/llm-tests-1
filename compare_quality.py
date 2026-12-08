@@ -7,6 +7,12 @@ fast? It first verifies that profile, fixtures, recorded selection and request o
 then prints accuracy over scored responses alongside request accuracy, truncation,
 errors, decode speed, and separate prefill rates by input length and cache state.
 
+When the results-<label>.jsonl files sit next to the summaries, the comparison
+also runs a paired per-case analysis: a McNemar test over the discordant cases
+and a 95% confidence interval for the accuracy delta. Error records and cases
+missing on either side are excluded from the pairing, matching the
+accuracy_excluding_errors convention; --no-paired skips this step.
+
 Usage:
   python3 compare_quality.py runs/2026-09-27
   python3 compare_quality.py runs/day-a runs/day-b
@@ -22,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -87,6 +94,113 @@ def quality_accuracy(summary: dict[str, Any]) -> Any:
     return summary.get("accuracy")
 
 
+def mcnemar_pvalue(only_a: int, only_b: int) -> tuple[str, float]:
+    """Two-sided McNemar p-value over the discordant pairs.
+
+    Exact binomial below 25 discordant pairs, chi-square with continuity
+    correction above; no discordant pairs means no evidence of a difference.
+    """
+    discordant = only_a + only_b
+    if discordant == 0:
+        return "no discordant pairs", 1.0
+    if discordant < 25:
+        tail = sum(math.comb(discordant, i) for i in range(min(only_a, only_b) + 1))
+        p_value = min(1.0, 2 * tail / 2**discordant)
+        return "exact binomial", p_value
+    chi2 = (abs(only_a - only_b) - 1) ** 2 / discordant
+    return "chi-square, continuity-corrected", math.erfc(math.sqrt(chi2 / 2))
+
+
+def paired_analysis(records_a: dict[str, dict], records_b: dict[str, dict]) -> dict[str, Any]:
+    """Pair two runs case by case and quantify the accuracy difference.
+
+    Only cases scored on both sides count: error records are infrastructure,
+    not quality, and unmatched ids are not common work. The confidence
+    interval is a paired Wald interval over the per-case correctness
+    differences (each +1, 0 or -1), second minus first.
+    """
+    ids_a, ids_b = set(records_a), set(records_b)
+    both_correct = only_a = only_b = both_wrong = error_pairs = 0
+    differences: list[int] = []
+    for case_id in sorted(ids_a & ids_b):
+        rec_a, rec_b = records_a[case_id], records_b[case_id]
+        if rec_a.get("error") or rec_b.get("error"):
+            error_pairs += 1
+            continue
+        correct_a, correct_b = bool(rec_a.get("correct")), bool(rec_b.get("correct"))
+        differences.append(int(correct_b) - int(correct_a))
+        if correct_a and correct_b:
+            both_correct += 1
+        elif correct_a:
+            only_a += 1
+        elif correct_b:
+            only_b += 1
+        else:
+            both_wrong += 1
+    n = len(differences)
+    delta = sum(differences) / n if n else None
+    ci95 = None
+    if n >= 2:
+        variance = sum((d - delta) ** 2 for d in differences) / (n - 1)
+        half_width = 1.96 * math.sqrt(variance / n)
+        ci95 = [delta - half_width, delta + half_width]
+    method, p_value = mcnemar_pvalue(only_a, only_b)
+    return {
+        "paired_cases": n,
+        "both_correct": both_correct,
+        "only_a": only_a,
+        "only_b": only_b,
+        "both_wrong": both_wrong,
+        "excluded": {
+            "error_pairs": error_pairs,
+            "only_in_a": len(ids_a - ids_b),
+            "only_in_b": len(ids_b - ids_a),
+        },
+        "delta_accuracy": delta,
+        "ci95": ci95,
+        "mcnemar": {"method": method, "p_value": p_value},
+    }
+
+
+def _results_path(path: Path) -> Path | None:
+    """Locate the results-<label>.jsonl that belongs to a summary path."""
+    if path.is_dir():
+        summaries = sorted(path.glob("summary-*.json"))
+        if len(summaries) != 1:
+            return None
+        path = summaries[0]
+    if not path.name.startswith("summary-"):
+        return None
+    candidate = path.with_name("results-" + path.name.removeprefix("summary-")).with_suffix(".jsonl")
+    return candidate if candidate.is_file() else None
+
+
+def _read_records(path: Path) -> dict[str, dict]:
+    records: dict[str, dict] = {}
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            if isinstance(record, dict) and isinstance(record.get("id"), str):
+                records[record["id"]] = record
+    return records
+
+
+def load_paired(paths: list[Path]) -> dict[str, Any] | None:
+    """Run the paired analysis when both runs' results files are available."""
+    if len(paths) == 1:
+        if not paths[0].is_dir():
+            return None
+        sources = sorted(paths[0].glob("summary-*.json"))
+    else:
+        sources = paths
+    results = [_results_path(path) for path in sources]
+    if len(results) != 2 or not all(results):
+        return None
+    return paired_analysis(_read_records(results[0]), _read_records(results[1]))
+
+
 def resolve(paths: list[Path]) -> tuple[Pair, Pair]:
     """Resolve one or two paths into exactly two (model, summary) pairs."""
     if len(paths) == 1:
@@ -143,7 +257,9 @@ def _signed(a: Any, b: Any) -> str:
     return f"{b - a:+d}"
 
 
-def render(name_a: str, s_a: dict[str, Any], name_b: str, s_b: dict[str, Any]) -> str:
+def render(
+    name_a: str, s_a: dict[str, Any], name_b: str, s_b: dict[str, Any], paired: dict[str, Any] | None = None
+) -> str:
     width = max(len(name_a), len(name_b))
     lines = [f"{name_a} vs {name_b}", ""]
 
@@ -200,10 +316,35 @@ def render(name_a: str, s_a: dict[str, Any], name_b: str, s_b: dict[str, Any]) -
                     a_value = (a_bucket or {}).get(phase, {}).get("wall_input_tps")
                     b_value = (b_bucket or {}).get(phase, {}).get("wall_input_tps")
                     lines.append(row(f"{phase} wall t/s", _num(a_value), _num(b_value), _rel(a_value, b_value)))
+    if paired:
+        excluded = paired["excluded"]
+        lines.extend(("", f"Paired comparison ({paired['paired_cases']} cases scored by both)"))
+        lines.append(
+            f"  both correct {paired['both_correct']}, only {name_a} {paired['only_a']}, "
+            f"only {name_b} {paired['only_b']}, both wrong {paired['both_wrong']}"
+        )
+        lines.append(
+            f"  excluded: {excluded['error_pairs']} error pairs, "
+            f"{excluded['only_in_a']} only in {name_a}, {excluded['only_in_b']} only in {name_b}"
+        )
+        if paired["delta_accuracy"] is not None:
+            delta_pp = 100 * paired["delta_accuracy"]
+            ci = paired["ci95"]
+            interval = f", 95% CI [{100 * ci[0]:+.2f}, {100 * ci[1]:+.2f}] pp" if ci else ""
+            lines.append(f"  accuracy delta {delta_pp:+.2f} pp{interval}")
+        mcnemar = paired["mcnemar"]
+        p_value = mcnemar["p_value"]
+        verdict = "not significant" if p_value >= 0.05 else "significant"
+        lines.append(
+            f"  McNemar p = {p_value:.4f} ({mcnemar['method']}; discordant "
+            f"{paired['only_a']} vs {paired['only_b']}) — {verdict} at alpha 0.05"
+        )
     return "\n".join(lines)
 
 
-def as_json(name_a: str, s_a: dict[str, Any], name_b: str, s_b: dict[str, Any]) -> dict[str, Any]:
+def as_json(
+    name_a: str, s_a: dict[str, Any], name_b: str, s_b: dict[str, Any], paired: dict[str, Any] | None = None
+) -> dict[str, Any]:
     def subset(summary: dict[str, Any]) -> dict[str, Any]:
         return {
             key: summary.get(key)
@@ -257,6 +398,7 @@ def as_json(name_a: str, s_a: dict[str, Any], name_b: str, s_b: dict[str, Any]) 
         "delta_request_accuracy": delta(s_a.get("accuracy"), s_b.get("accuracy")),
         "by_category": by_category,
         "delta_prefill_by_length": prefill_deltas,
+        "paired": paired,
     }
 
 
@@ -274,6 +416,11 @@ def main() -> None:
         action="store_true",
         help="compare even when profile/fixture/selection/request identity is missing or differs",
     )
+    parser.add_argument(
+        "--no-paired",
+        action="store_true",
+        help="skip the paired per-case analysis even when results files are available",
+    )
     args = parser.parse_args()
     if not 1 <= len(args.paths) <= 2:
         raise SystemExit("pass one output directory or exactly two summaries")
@@ -285,9 +432,11 @@ def main() -> None:
             f"refusing a non-like-for-like comparison: {details}. "
             "Use --allow-incompatible only if this difference is intentional"
         )
-    print(render(name_a, s_a, name_b, s_b), flush=True)
+    paired = None if args.no_paired else load_paired(args.paths)
+    print(render(name_a, s_a, name_b, s_b, paired=paired), flush=True)
     if args.output:
-        args.output.write_text(json.dumps(as_json(name_a, s_a, name_b, s_b), ensure_ascii=False, indent=2) + "\n")
+        report = as_json(name_a, s_a, name_b, s_b, paired=paired)
+        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
 
 
 if __name__ == "__main__":

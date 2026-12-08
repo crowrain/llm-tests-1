@@ -5,6 +5,7 @@ Run from the repository root with:  python3 -m unittest discover -v
 
 import io
 import json
+import math
 import sys
 import tempfile
 import time
@@ -1583,6 +1584,126 @@ class SharedCaseBuilderTests(unittest.TestCase):
         mmlu = next(c for c in expanded_cases if c["category"] == "mmlu")
         self.assertIn("A. 3\nB. 4\nC. 5\nD. 6", mmlu["prompt"])
         self.assertEqual(mmlu["expected"], "B")
+
+
+class PairedComparisonTests(unittest.TestCase):
+    """McNemar and the paired CI answer whether an accuracy delta is real."""
+
+    def records(self, correct_by_id: dict[str, bool], errors: tuple[str, ...] = ()) -> dict:
+        return {
+            case_id: {"id": case_id, "correct": correct, "error": "boom" if case_id in errors else None}
+            for case_id, correct in correct_by_id.items()
+        }
+
+    def test_exact_binomial_known_value(self):
+        # 4 discordant pairs, split 1 vs 3: two-sided exact p = 2 * (1 + 4) / 16.
+        method, p_value = cq.mcnemar_pvalue(1, 3)
+        self.assertEqual(method, "exact binomial")
+        self.assertAlmostEqual(p_value, 0.625)
+
+    def test_no_discordant_pairs_means_no_difference(self):
+        method, p_value = cq.mcnemar_pvalue(0, 0)
+        self.assertEqual(method, "no discordant pairs")
+        self.assertEqual(p_value, 1.0)
+
+    def test_chi_square_above_the_exact_threshold(self):
+        # 40 discordant pairs, split 10 vs 30: chi2 = 19^2 / 40 = 9.025.
+        method, p_value = cq.mcnemar_pvalue(10, 30)
+        self.assertEqual(method, "chi-square, continuity-corrected")
+        self.assertAlmostEqual(p_value, math.erfc(math.sqrt(9.025 / 2)))
+
+    def test_exact_at_the_threshold_boundary(self):
+        method, _ = cq.mcnemar_pvalue(12, 12)
+        self.assertEqual(method, "exact binomial")
+        method, _ = cq.mcnemar_pvalue(12, 13)
+        self.assertEqual(method, "chi-square, continuity-corrected")
+
+    def test_pairing_counts_and_delta(self):
+        a = self.records({"c1": True, "c2": True, "c3": False, "c4": False})
+        b = self.records({"c1": True, "c2": False, "c3": True, "c4": False})
+        paired = cq.paired_analysis(a, b)
+        self.assertEqual(paired["paired_cases"], 4)
+        self.assertEqual(paired["both_correct"], 1)
+        self.assertEqual(paired["only_a"], 1)
+        self.assertEqual(paired["only_b"], 1)
+        self.assertEqual(paired["both_wrong"], 1)
+        self.assertEqual(paired["delta_accuracy"], 0.0)
+
+    def test_error_records_and_unmatched_ids_are_excluded(self):
+        a = self.records({"c1": True, "c2": True, "c3": True, "a-only": True}, errors=("c2",))
+        b = self.records({"c1": True, "c2": False, "c3": False, "b-only": True})
+        paired = cq.paired_analysis(a, b)
+        self.assertEqual(paired["paired_cases"], 2)
+        self.assertEqual(paired["excluded"], {"error_pairs": 1, "only_in_a": 1, "only_in_b": 1})
+        # c3 flips from correct to wrong; the c2 error pair must not count as discordant.
+        self.assertEqual(paired["only_b"], 0)
+        self.assertEqual(paired["only_a"], 1)
+
+    def test_paired_wald_interval(self):
+        # Differences [+1, -1, 0, 0]: mean 0, sample variance 2/3, se = sqrt(1/6).
+        a = self.records({"c1": False, "c2": True, "c3": True, "c4": True})
+        b = self.records({"c1": True, "c2": False, "c3": True, "c4": True})
+        paired = cq.paired_analysis(a, b)
+        self.assertEqual(paired["delta_accuracy"], 0.0)
+        half_width = 1.96 * math.sqrt(1 / 6)
+        self.assertAlmostEqual(paired["ci95"][0], -half_width)
+        self.assertAlmostEqual(paired["ci95"][1], half_width)
+
+    def test_single_paired_case_has_no_interval(self):
+        paired = cq.paired_analysis(self.records({"c1": True}), self.records({"c1": False}))
+        self.assertEqual(paired["paired_cases"], 1)
+        self.assertIsNone(paired["ci95"])
+        self.assertEqual(paired["delta_accuracy"], -1.0)
+
+    def test_no_common_cases(self):
+        paired = cq.paired_analysis(self.records({"c1": True}), self.records({"c2": True}))
+        self.assertEqual(paired["paired_cases"], 0)
+        self.assertIsNone(paired["delta_accuracy"])
+        self.assertIsNone(paired["ci95"])
+
+    def write_run(self, directory: Path, label: str, correct_by_id: dict[str, bool]) -> None:
+        summary = CompareTests.make_summary(self, label, 0.5, 10.0)
+        summary["label"] = label
+        (directory / f"summary-{label}.json").write_text(json.dumps(summary))
+        lines = [json.dumps(record) for record in self.records(correct_by_id).values()]
+        (directory / f"results-{label}.jsonl").write_text("\n".join(lines) + "\n")
+
+    def test_load_paired_from_a_run_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            self.write_run(tmp_path, "a", {"c1": True, "c2": True, "c3": False})
+            self.write_run(tmp_path, "b", {"c1": True, "c2": False, "c3": False})
+            paired = cq.load_paired([tmp_path])
+            self.assertEqual(paired["paired_cases"], 3)
+            self.assertEqual(paired["only_a"], 1)
+            self.assertEqual(paired["only_b"], 0)
+
+    def test_load_paired_without_results_files_returns_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            for label in ("a", "b"):
+                summary = CompareTests.make_summary(self, label, 0.5, 10.0)
+                (tmp_path / f"summary-{label}.json").write_text(json.dumps(summary))
+            self.assertIsNone(cq.load_paired([tmp_path]))
+
+    def test_render_reports_mcnemar_and_interval(self):
+        a = self.records({"c1": True, "c2": True, "c3": True, "c4": False})
+        b = self.records({"c1": True, "c2": False, "c3": False, "c4": False})
+        paired = cq.paired_analysis(a, b)
+        summary = CompareTests.make_summary(self, "m", 0.5, 10.0)
+        text = cq.render("a", summary, "b", summary, paired=paired)
+        self.assertIn("Paired comparison (4 cases scored by both)", text)
+        self.assertIn("McNemar p = 0.5000 (exact binomial; discordant 2 vs 0)", text)
+        self.assertIn("not significant at alpha 0.05", text)
+        self.assertIn("95% CI", text)
+        self.assertNotIn("Paired comparison", cq.render("a", summary, "b", summary))
+
+    def test_as_json_embeds_paired(self):
+        summary = CompareTests.make_summary(self, "m", 0.5, 10.0)
+        paired = cq.paired_analysis(self.records({"c1": True}), self.records({"c1": False}))
+        data = cq.as_json("a", summary, "b", summary, paired=paired)
+        self.assertEqual(data["paired"]["only_a"], 1)
+        self.assertIsNone(cq.as_json("a", summary, "b", summary)["paired"])
 
 
 if __name__ == "__main__":
