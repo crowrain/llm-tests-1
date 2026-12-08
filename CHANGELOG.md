@@ -8,6 +8,15 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Paired comparison
+
+- `compare_quality.py` now answers whether an accuracy delta is statistically
+  meaningful: when both runs' `results-<label>.jsonl` files are available, records
+  are paired by case id and the report adds a McNemar p-value over the discordant
+  pairs (exact binomial below 25, continuity-corrected chi-square above), a paired
+  95% Wald interval for the delta, and the paired table itself. Error records and
+  unmatched ids are excluded; `--no-paired` skips the analysis (`2b26fe3`).
+
 ### Quality completion budget
 
 - New express and expanded fixtures give every scored case 4096 completion tokens,
@@ -194,4 +203,5 @@ can be checked out and diffed.
   prompt builders including that both profiles ask the same question. Sixteen
   (`ed1e3fc`) cover run identity and compatibility checks, labels, empty key positions,
   preflight ordering and response validation; five (`deab719`) cover interleave list
-  lengths and label-named progress lines.
+  lengths and label-named progress lines. Thirteen more (`2b26fe3`) cover the paired
+  McNemar test, the Wald interval and the results-file pairing rules.

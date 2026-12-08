@@ -211,6 +211,15 @@ prompt, plus the sampler flags and concurrency. The comparison refuses mismatche
 summaries. `--allow-incompatible` is the explicit escape hatch when such a comparison is
 intentional.
 
+When the `results-<label>.jsonl` files sit next to the summaries, the report also answers
+whether the delta means anything. Cases are paired by id — error records and ids present
+on only one side are excluded, so both models are judged on the same answered work — and
+the report adds a McNemar test over the discordant cases (exact binomial below 25
+discordant pairs, continuity-corrected chi-square above) plus a paired 95% Wald interval
+for the accuracy delta. A delta of a few tenths of a percentage point on 266 cases is
+usually not significant; the verdict is printed at alpha 0.05. The JSON report carries the
+same numbers under `paired`. `--no-paired` skips the analysis.
+
 ## Published benchmark results
 
 The [results page](RESULTS.md) collects expanded-profile runs by hardware platform, with
@@ -297,7 +306,7 @@ their own labels, so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, concurrency, interleave) helpers are covered by
-132 stdlib-only regression tests (no endpoint and no network needed — the request
+157 stdlib-only regression tests (no endpoint and no network needed — the request
 layer is mocked, including the markdown, degenerate-response and fixture-header
 regressions above):
 
