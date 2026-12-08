@@ -6,6 +6,7 @@ Run from the repository root with:  python3 -m unittest discover -v
 import io
 import json
 import math
+import re
 import sys
 import tempfile
 import time
@@ -16,6 +17,7 @@ from unittest import mock
 
 import compare_quality as cq
 import quality_common as qc
+import render_results as rr
 
 
 class AnswerKeyTests(unittest.TestCase):
@@ -1775,6 +1777,101 @@ class LatencyPercentileTests(unittest.TestCase):
         self.assertEqual(data["a"]["decode_tps_p5"], 8.0)
         self.assertEqual(data["a"]["median_ttft_ms"], 200.0)
         self.assertIsNone(data["b"]["decode_tps_p5"])
+
+
+class ResultsTableTests(unittest.TestCase):
+    """The published RESULTS.md numbers must match the linked summaries."""
+
+    def make_run(self, root: Path, name: str = "2026-12-08-demo-expanded") -> Path:
+        run_dir = root / "runs" / name
+        run_dir.mkdir(parents=True)
+        summary = {
+            "model": "demo", "label": "demo", "total": 266, "correct": 258,
+            "errors": 0, "truncated": 1, "median_decode_tps": 148.35,
+            "elapsed_seconds": 686.0,
+            "by_category": {
+                "gsm8k": {"correct": 98, "total": 100},
+                "arc_challenge": {"correct": 98, "total": 100},
+                "mmlu": {"correct": 47, "total": 50},
+                "instruction_json": {"correct": 11, "total": 12},
+                "long_context_16k": {"correct": 1, "total": 1},
+                "long_context_64k": {"correct": 1, "total": 1},
+                "long_context_128k": {"correct": 1, "total": 1},
+                "long_context_180k": {"correct": 0, "total": 1},
+            },
+            "prefill_by_length": {
+                "16K": {"cold": {"backend_fresh_tps": 6016.34}},
+                "64K": {"cold": {"backend_fresh_tps": 6278.21}},
+            },
+        }
+        (run_dir / "summary-demo.json").write_text(json.dumps(summary), encoding="utf-8")
+        return run_dir
+
+    def test_format_ru_rounds_half_up(self):
+        self.assertEqual(rr.format_ru(148.35), "148,4")
+        self.assertEqual(rr.format_ru(96.99, 2), "96,99")
+
+    def test_parsers_tolerate_table_conventions(self):
+        self.assertEqual(rr.parse_ru_float("150,2"), 150.2)
+        self.assertEqual(rr.parse_ru_float("62.5"), 62.5)
+        self.assertEqual(rr.parse_ru_float("1 758,5"), 1758.5)
+        self.assertEqual(rr.parse_issue_pair("🟩 0 / 🟥 18"), (0, 18))
+        self.assertEqual(rr.parse_pair("🟩 260/266 (97,74%)²¹"), (260, 266))
+
+    def test_row_for_run_fills_numbers_from_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = self.make_run(Path(tmp))
+            row = rr.row_for_run(run_dir)
+            self.assertIn("🟩 258/266 (96,99%)", row)
+            self.assertIn("🟩 47/50", row)  # 94% MMLU is green
+            self.assertIn("🟩 98/100", row)
+            self.assertIn("🟨 3/4", row)  # long context: 75%
+            self.assertIn("🟩 0 / 🟨 1", row)  # errors 0, truncated 1
+            self.assertIn("148,4", row)  # decode rounded half up
+            self.assertIn("6016,3 / 6278,2 / — / —", row)
+            self.assertIn("11:26", row)
+            self.assertIn("TODO: модель и квант", row)
+            self.assertIn(f"[JSON](runs/{run_dir.name}/summary-demo.json)", row)
+
+    def check_md(self, root: Path, rows: list[str]) -> int:
+        results = root / "RESULTS.md"
+        results.write_text("# Результаты\n\n" + "\n".join(rows) + "\n", encoding="utf-8")
+        return rr.check(results)
+
+    def test_check_accepts_a_generated_row(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            row = rr.row_for_run(self.make_run(root))
+            self.assertEqual(self.check_md(root, [row]), 0)
+
+    def test_check_flags_a_hand_edited_number(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            row = rr.row_for_run(self.make_run(root)).replace("258/266", "259/266")
+            with io.StringIO() as buf, mock.patch("sys.stdout", buf):
+                self.assertEqual(self.check_md(root, [row]), 1)
+                self.assertIn("Верно", buf.getvalue())
+
+    def test_check_skips_composite_rows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = self.make_run(root)
+            row = rr.row_for_run(run_dir)
+            composite = row + " [повтор](runs/2026-09-30-other/summary-x.json)"
+            self.assertEqual(self.check_md(root, [composite]), 0)
+
+    def test_check_flags_wrong_prefill_rate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            row = rr.row_for_run(self.make_run(root)).replace("6016,3", "5000,0")
+            self.assertEqual(self.check_md(root, [row]), 1)
+
+    def test_check_flags_a_row_without_summary_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            row = rr.row_for_run(self.make_run(root))
+            row = re.sub(r"\[JSON\]\([^)]+\)", "[JSON](broken-link)", row)
+            self.assertEqual(self.check_md(root, [row]), 1)
 
 
 if __name__ == "__main__":
