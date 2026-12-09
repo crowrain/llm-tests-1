@@ -8,6 +8,15 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Repeated determinism checks
+
+- `--repeat N` runs complete case rounds in single, concurrent and interleaved modes;
+  results identify each attempt and `--resume` completes missing case/repeat pairs.
+  Summaries add unanimous correctness-verdict agreement, per-round accuracy, unstable
+  case ids and explicit error/incomplete exclusions. Paired A/B comparisons average
+  attempts within each independent case instead of inflating the sample; single-run
+  McNemar analysis is unchanged (`23445bb`).
+
 ### Windows CI and UTF-8 file I/O
 
 - The test matrix now runs on `windows-latest` as well as `ubuntu-24.04`, on both

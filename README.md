@@ -75,6 +75,9 @@ python3 test_quality_express_1.py \
 # a crashed or interrupted run continues where it stopped
 python3 test_quality_express_1.py --model my-model-a --output-dir runs/2026-09-27 --resume
 
+# three complete rounds measure run-to-run verdict stability at temperature=0
+python3 test_quality_express_1.py --model my-model-a --output-dir runs/repeat-check --repeat 3
+
 # only the long-context archives (or cap any run with --limit 10)
 python3 test_quality_expanded_1.py --model my-model-b --output-dir runs/2026-09-27 \
   --categories long_context
@@ -107,6 +110,7 @@ OPENAI_API_KEY=sk-... python3 test_quality_express_1.py \
 | `--overwrite` | replace an existing `results-<label>.jsonl` instead of refusing to run. Without it, a run that would discard recorded cases stops and names both ways forward. |
 | `--categories` | run a subset by category — exact names or prefixes, comma-separated (`long_context` selects all four needle archives). A token matching nothing is an error, so a typo cannot silently run an empty subset. |
 | `--limit N` | cap the run to the first N selected cases (fixture order). Combines with `--resume`: already-recorded cases stay skipped. |
+| `--repeat N` | run N complete rounds of every selected case and report verdict agreement plus per-round accuracy. Repeated records carry `repeat` / `repeat_count`; `--resume` completes missing case/repeat pairs and requires the same N. Default 1 preserves the classic run. |
 | `--concurrency N` | send N cases in parallel (single model only, default 1). Per-case wall-clock then overlaps, so elapsed medians become load numbers rather than latencies — the run prints a note. Each worker thread keeps its own keep-alive connection; the endpoint should handle concurrent connections (standard for inference servers). |
 | `--no-reasoning-effort` | omit `reasoning_effort` from the payload (servers that reject unknown keys). |
 | `--no-seed` | omit `seed` from the payload (same). |
@@ -145,10 +149,11 @@ case; a dead or closed connection is dropped and reconnected on retry.
 ```
 runs/2026-09-27/
   fixtures.json              the pinned cases (version + profile header + cases), reused by later models
-  results-<label>.jsonl      one record per case, full content kept
+  results-<label>.jsonl      one record per case attempt, full content kept
   prefill-<label>.jsonl      separate, unscored prefill probes and token/time counters
   summary-<label>.json       accuracy, length-specific prefill, decode (median + p5/p95),
-                             TTFT (backend prompt time, median + p95), elapsed time
+                             TTFT (backend prompt time, median + p95), elapsed time,
+                             optional repeat agreement and per-round metrics
 ```
 
 A run never discards recorded cases by accident. `results-<label>.jsonl` is replaced only
@@ -189,6 +194,17 @@ The summary's `elapsed_seconds` includes both scored cases and probes across res
 legacy interrupted files without cumulative checkpoints can only recover an estimate
 from recorded request durations.
 
+### Determinism check
+
+`--repeat N` runs complete rounds (`c1, c2, …` then round 2), including in A/B mode.
+The usual `total`, `correct`, accuracy and timing fields cover all attempts; `repeat.per_repeat`
+also reports each round separately. `repeat.agreement` is the fraction of unique cases whose
+**correctness verdict** is identical in all N rounds, with the unstable ids listed explicitly.
+Cases with any request error or a missing attempt are excluded and counted under
+`repeat.excluded`; agreement is `null` when no complete scored case remains. It does not require
+identical answer text. Temperature 0 and a seed reduce sampling randomness but do not guarantee
+a deterministic serving stack, so this metric provides a noise check before interpreting deltas.
+
 ## Comparison
 
 `compare_quality.py` answers the question the harnesses exist for — which
@@ -210,18 +226,20 @@ streaming), and cold/cached prefill by input
 length. Quality deltas use
 `accuracy_excluding_errors`; request accuracy remains visible separately. Summaries carry a
 profile and SHA-256 identities for the full fixtures, actual scored selection and system
-prompt, plus the sampler flags and concurrency. The comparison refuses mismatched or legacy
-summaries. `--allow-incompatible` is the explicit escape hatch when such a comparison is
-intentional.
+prompt, plus the sampler flags, concurrency and repeat count. The comparison refuses mismatched
+or legacy summaries. `--allow-incompatible` is the explicit escape hatch when such a comparison
+is intentional.
 
 When the `results-<label>.jsonl` files sit next to the summaries, the report also answers
 whether the delta means anything. Cases are paired by id — error records and ids present
-on only one side are excluded, so both models are judged on the same answered work — and
-the report adds a McNemar test over the discordant cases (exact binomial below 25
-discordant pairs, continuity-corrected chi-square above) plus a paired 95% Wald interval
-for the accuracy delta. A delta of a few tenths of a percentage point on 266 cases is
-usually not significant; the verdict is printed at alpha 0.05. The JSON report carries the
-same numbers under `paired`. `--no-paired` skips the analysis.
+on only one side are excluded, so both models are judged on the same answered work. Single
+runs add a McNemar test over the discordant cases (exact binomial below 25 discordant pairs,
+continuity-corrected chi-square above) plus a paired 95% Wald interval for the accuracy delta.
+For repeated runs, attempts are averaged within each case before computing that delta and
+interval: cases remain the independent units, and McNemar is omitted because the means are
+fractional. A delta of a few tenths of a percentage point on 266 cases is usually not
+significant; the single-run verdict is printed at alpha 0.05. The JSON report carries the same
+numbers under `paired`. `--no-paired` skips the analysis.
 
 ## Published benchmark results
 
@@ -308,8 +326,8 @@ their own labels, so old runs stay comparable.
 ## Tests
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
-subset selection, payload flags, concurrency, interleave) helpers are covered by
-173 stdlib-only regression tests (no endpoint and no network needed — the request
+subset selection, payload flags, repeats, concurrency, interleave) helpers are covered by
+185 stdlib-only regression tests (no endpoint and no network needed — the request
 layer is mocked, including the markdown, degenerate-response and fixture-header
 regressions above):
 
