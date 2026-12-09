@@ -1779,6 +1779,26 @@ class LatencyPercentileTests(unittest.TestCase):
         self.assertIsNone(data["b"]["decode_tps_p5"])
 
 
+class Utf8IoTests(unittest.TestCase):
+    """File I/O is UTF-8 regardless of the platform locale.
+
+    Regression for the Windows cp1251 failure: writing fixtures with
+    ensure_ascii=False but no encoding crashed on any non-ASCII case text.
+    """
+
+    def test_fixtures_roundtrip_non_ascii(self):
+        cases = [
+            {
+                "id": "c1", "category": "gsm8k", "max_tokens": 16,
+                "prompt": "Вычисли ≈ 42 — «тест» 🟩", "expected": "42",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixtures.json"
+            qc.write_fixtures(path, cases, profile="expanded")
+            self.assertEqual(qc.load_fixtures(path, profile="expanded"), cases)
+
+
 class ResultsTableTests(unittest.TestCase):
     """The published RESULTS.md numbers must match the linked summaries."""
 

@@ -1003,7 +1003,9 @@ def write_fixtures(
     header: dict[str, Any] = {"version": FIXTURES_VERSION}
     if profile:
         header["profile"] = profile
-    fixture_path.write_text(json.dumps({**header, "cases": fixtures}, ensure_ascii=False, indent=2) + "\n")
+    fixture_path.write_text(
+        json.dumps({**header, "cases": fixtures}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def load_fixtures(fixture_path: Path, profile: str | None = None) -> list[dict[str, Any]]:
@@ -1019,7 +1021,7 @@ def load_fixtures(fixture_path: Path, profile: str | None = None) -> list[dict[s
     one and refuses legacy files: without a profile there is no safe way to tell 72 express
     cases from 266 expanded cases.
     """
-    data = json.loads(fixture_path.read_text())
+    data = json.loads(fixture_path.read_text(encoding="utf-8"))
     if isinstance(data, list):
         if profile:
             raise SystemExit(
@@ -1092,7 +1094,7 @@ def resumed_elapsed_seconds(records: list[dict[str, Any]], summary_path: Path, r
     prior: dict[str, Any] = {}
     if summary_path.exists():
         try:
-            loaded = json.loads(summary_path.read_text())
+            loaded = json.loads(summary_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 prior = loaded
         except (OSError, ValueError):
@@ -1364,7 +1366,7 @@ def main(
         run_id = next(iter(existing_run_ids), None)
         if run_id is None and args.resume and summary_path.exists():
             try:
-                previous_summary = json.loads(summary_path.read_text())
+                previous_summary = json.loads(summary_path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 previous_summary = {}
             if isinstance(previous_summary, dict):
@@ -1503,6 +1505,7 @@ def main(
             }
         )
         (args.output_dir / f"summary-{model_filename(label)}.json").write_text(
-            json.dumps(summary, ensure_ascii=False, indent=2) + "\n"
+            json.dumps(summary, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
         )
         print(json.dumps(summary, ensure_ascii=False), flush=True)
