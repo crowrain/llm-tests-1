@@ -4,6 +4,7 @@ Run from the repository root with:  python3 -m unittest discover -v
 """
 
 import io
+import itertools
 import json
 import math
 import re
@@ -177,7 +178,9 @@ class PrefillTests(unittest.TestCase):
             "usage": {"prompt_tokens": 120, "prompt_tokens_details": {"cached_tokens": 20}},
             "timings": {"prompt_n": 100, "cache_n": 20, "prompt_ms": 500},
         }
-        with mock.patch.object(qc, "request", return_value=response):
+        with mock.patch.object(qc, "request", return_value=response), mock.patch.object(
+            qc.time, "monotonic", side_effect=itertools.count(100.0, 0.25)
+        ):
             record = qc._process_prefill_probe(
                 "http://x", "m", probe, timeout=1, retry_delay=0,
                 tolerate_errors=True, send_seed=True, send_reasoning_effort=True, api_key=None,
@@ -212,7 +215,9 @@ class PrefillTests(unittest.TestCase):
     def test_standard_usage_still_yields_wall_rate_without_cache_telemetry(self):
         probe = qc.prefill_probes([{"category": "gsm8k", "prompt": "q"}], "express")[0]
         response = {"choices": [{"message": {"content": "OK"}}], "usage": {"prompt_tokens": 100}}
-        with mock.patch.object(qc, "request", return_value=response):
+        with mock.patch.object(qc, "request", return_value=response), mock.patch.object(
+            qc.time, "monotonic", side_effect=itertools.count(100.0, 0.25)
+        ):
             record = qc._process_prefill_probe(
                 "http://x", "m", probe, timeout=1, retry_delay=0,
                 tolerate_errors=True, send_seed=True, send_reasoning_effort=True, api_key=None,
