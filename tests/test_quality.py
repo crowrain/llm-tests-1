@@ -1157,7 +1157,10 @@ class PrefillMainTests(unittest.TestCase):
                 qc.main(lambda: fixtures, timeout=1, retry_delay=0, tolerate_errors=True,
                         description="t", profile="express")
             resumed = json.loads((out_dir / "summary-m.json").read_text())
-            self.assertGreaterEqual(resumed["elapsed_seconds"], first_summary["elapsed_seconds"])
+            # A no-op resume must not lose accumulated active time; any new work only
+            # adds on top. The 1e-9 slack covers float summation-order noise between
+            # the whole-run subtraction and the per-record checkpoint sum.
+            self.assertGreaterEqual(resumed["elapsed_seconds"], first_summary["elapsed_seconds"] - 1e-9)
             self.assertEqual(resumed["run_id"], first_summary["run_id"])
             self.assertEqual(len((out_dir / "prefill-m.jsonl").read_text().splitlines()), 6)
 
