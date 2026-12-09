@@ -1016,6 +1016,188 @@ class SharedMainTests(unittest.TestCase):
                     qc.main(lambda: cases, timeout=1, retry_delay=0.01, tolerate_errors=True, description="t")
 
 
+class RepeatTests(unittest.TestCase):
+    """Repeated attempts measure verdict noise without changing single-run behavior."""
+
+    def fixtures(self):
+        return [
+            {"id": "c1", "category": "arc_challenge", "expected": "A", "max_tokens": 32},
+            {"id": "c2", "category": "arc_challenge", "expected": "B", "max_tokens": 32},
+        ]
+
+    def answer(self, case):
+        return {
+            "choices": [{"message": {"content": f"Answer: {case['expected']}."}, "finish_reason": "stop"}],
+            "usage": None,
+            "timings": {},
+        }
+
+    def record(self, case_id, repeat, correct, count=3, error=None):
+        return {
+            "id": case_id,
+            "category": "arc_challenge",
+            "correct": correct,
+            "error": error,
+            "truncated": False,
+            "answer_empty": False,
+            "timings": {},
+            "elapsed_seconds": 0.1,
+            "repeat": repeat,
+            "repeat_count": count,
+        }
+
+    def run_main(self, out_dir, fixtures, repeat, extra=()):
+        argv = [
+            "prog", "--model", "m", "--output-dir", str(out_dir), "--repeat", str(repeat), *extra,
+        ]
+        with mock.patch.object(sys, "argv", argv):
+            qc.main(lambda: fixtures, timeout=1, retry_delay=0, tolerate_errors=True, description="t")
+
+    def test_repeat_runs_in_rounds_and_marks_attempts(self):
+        calls = []
+
+        def fake_request(base_url, model, case, **kwargs):
+            calls.append(case["id"])
+            return self.answer(case)
+
+        output = io.StringIO()
+        with mock.patch.object(qc, "request", side_effect=fake_request):
+            records = qc.run_cases("http://x", "m", self.fixtures(), output, repeat=2)
+        self.assertEqual(calls, ["c1", "c2", "c1", "c2"])
+        self.assertEqual([(r["id"], r["repeat"]) for r in records], [("c1", 1), ("c2", 1), ("c1", 2), ("c2", 2)])
+        lines = [json.loads(line) for line in output.getvalue().splitlines()]
+        self.assertEqual({line["repeat_count"] for line in lines}, {2})
+
+    def test_repeat_agreement_and_per_repeat_accuracy(self):
+        records = [
+            self.record("c1", index, True)
+            for index in range(1, 4)
+        ] + [
+            self.record("c2", index, index != 2)
+            for index in range(1, 4)
+        ]
+        repeat = qc.summarize_repeats(records, 3)
+        self.assertEqual(repeat["evaluated_cases"], 2)
+        self.assertEqual(repeat["agreement"], 0.5)
+        self.assertEqual(repeat["stable_cases"], 1)
+        self.assertEqual(repeat["unstable_case_ids"], ["c2"])
+        self.assertEqual([row["correct"] for row in repeat["per_repeat"]], [2, 1, 2])
+        self.assertEqual([row["accuracy"] for row in repeat["per_repeat"]], [1.0, 0.5, 1.0])
+
+    def test_repeat_agreement_excludes_errors_and_incomplete_cases(self):
+        records = [
+            self.record("c1", 1, True),
+            self.record("c1", 2, True, error="boom"),
+            self.record("c1", 3, True),
+            self.record("c2", 1, False),
+            self.record("c2", 2, False),
+        ]
+        repeat = qc.summarize_repeats(records, 3)
+        self.assertIsNone(repeat["agreement"])
+        self.assertEqual(repeat["evaluated_cases"], 0)
+        self.assertEqual(repeat["excluded"], {"error_cases": 1, "incomplete_cases": 1})
+
+    def test_main_repeat_writes_attempts_and_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            calls = []
+            counts = {"c1": 0, "c2": 0}
+
+            def fake_request(base_url, model, case, **kwargs):
+                calls.append(case["id"])
+                counts[case["id"]] += 1
+                response = self.answer(case)
+                if case["id"] == "c2" and counts[case["id"]] == 2:
+                    response["choices"][0]["message"]["content"] = "Answer: A."
+                return response
+
+            with mock.patch.object(qc, "request", side_effect=fake_request):
+                self.run_main(out_dir, self.fixtures(), 3)
+            self.assertEqual(calls, ["c1", "c2"] * 3)
+            lines = [json.loads(line) for line in (out_dir / "results-m.jsonl").read_text().splitlines()]
+            self.assertEqual(len(lines), 6)
+            self.assertEqual({line["repeat_count"] for line in lines}, {3})
+            summary = json.loads((out_dir / "summary-m.json").read_text())
+            self.assertEqual(summary["total"], 6)
+            self.assertEqual(summary["correct"], 5)
+            self.assertEqual(summary["repeat"]["agreement"], 0.5)
+            self.assertEqual(summary["run_identity"]["request_options"]["repeat"], 3)
+
+    def test_resume_completes_only_missing_attempts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            fixtures = self.fixtures()
+            qc.write_fixtures(out_dir / "fixtures.json", fixtures)
+            prior = [
+                self.record("c1", 1, True, count=2),
+                self.record("c1", 2, True, count=2),
+                self.record("c2", 1, False, count=2),
+            ]
+            (out_dir / "results-m.jsonl").write_text("".join(json.dumps(row) + "\n" for row in prior))
+            calls = []
+
+            def fake_request(base_url, model, case, **kwargs):
+                calls.append(case["id"])
+                return self.answer(case)
+
+            with mock.patch.object(qc, "request", side_effect=fake_request):
+                self.run_main(out_dir, fixtures, 2, extra=("--resume",))
+            self.assertEqual(calls, ["c2"])
+            lines = [json.loads(line) for line in (out_dir / "results-m.jsonl").read_text().splitlines()]
+            self.assertEqual(len(lines), 4)
+            summary = json.loads((out_dir / "summary-m.json").read_text())
+            self.assertEqual(summary["total"], 4)
+            self.assertEqual(summary["repeat"]["agreement"], 0.5)
+
+    def test_resume_rejects_a_different_repeat_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            fixtures = self.fixtures()
+            qc.write_fixtures(out_dir / "fixtures.json", fixtures)
+            row = self.record("c1", 1, True, count=2)
+            (out_dir / "results-m.jsonl").write_text(json.dumps(row) + "\n")
+            with self.assertRaisesRegex(SystemExit, "same --repeat value"):
+                self.run_main(out_dir, fixtures, 3, extra=("--resume",))
+
+    def test_interleaved_repeats_keep_ab_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            fixtures = self.fixtures()
+            calls = []
+
+            def fake_request(base_url, model, case, **kwargs):
+                calls.append((model, case["id"]))
+                return self.answer(case)
+
+            argv = [
+                "prog", "--model", "a,b", "--base-url", "http://a,http://b",
+                "--output-dir", str(out_dir), "--repeat", "2",
+            ]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(qc, "request", side_effect=fake_request):
+                qc.main(lambda: fixtures, timeout=1, retry_delay=0, tolerate_errors=True, description="t")
+            self.assertEqual(calls, [("a", "c1"), ("b", "c1"), ("a", "c2"), ("b", "c2")] * 2)
+            for model in ("a", "b"):
+                summary = json.loads((out_dir / f"summary-{model}.json").read_text())
+                self.assertEqual(summary["total"], 4)
+                self.assertEqual(summary["repeat"]["agreement"], 1.0)
+
+    def test_concurrent_repeats_keep_attempt_identity(self):
+        with mock.patch.object(qc, "request", side_effect=lambda *args: self.answer(args[2])):
+            records = qc.run_cases(
+                "http://x", "m", self.fixtures(), io.StringIO(), repeat=3, concurrency=2,
+            )
+        self.assertEqual(len(records), 6)
+        self.assertEqual(
+            {(record["id"], record["repeat"]) for record in records},
+            {(case_id, index) for case_id in ("c1", "c2") for index in (1, 2, 3)},
+        )
+
+    def test_zero_repeat_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(SystemExit, "--repeat must be at least 1"):
+                self.run_main(Path(tmp), self.fixtures(), 0)
+
+
 class MarkdownAroundAnswerTests(unittest.TestCase):
     """Emphasis and backticks between the marker and the value.
 
@@ -1717,6 +1899,72 @@ class PairedComparisonTests(unittest.TestCase):
         data = cq.as_json("a", summary, "b", summary, paired=paired)
         self.assertEqual(data["paired"]["only_a"], 1)
         self.assertIsNone(cq.as_json("a", summary, "b", summary)["paired"])
+
+
+class RepeatComparisonTests(unittest.TestCase):
+    """Repeated runs compare per-case means, not an inflated number of attempts."""
+
+    def row(self, case_id, repeat, correct, error=None):
+        return {
+            "id": case_id,
+            "repeat": repeat,
+            "repeat_count": 2,
+            "correct": correct,
+            "error": error,
+        }
+
+    def write_results(self, path, rows):
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    def test_legacy_and_explicit_single_run_options_are_compatible(self):
+        a = CompareTests.make_summary(self, "a", 0.5, 10.0)
+        b = CompareTests.make_summary(self, "b", 0.5, 10.0)
+        b["run_identity"]["request_options"]["repeat"] = 1
+        self.assertEqual(cq.compatibility_issues(a, b), [])
+        b["run_identity"]["request_options"]["repeat"] = 2
+        self.assertTrue(cq.compatibility_issues(a, b))
+
+    def test_repeated_records_are_averaged_and_errors_exclude_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path_a = Path(tmp) / "results-a.jsonl"
+            path_b = Path(tmp) / "results-b.jsonl"
+            self.write_results(path_a, [
+                self.row("c1", 1, True), self.row("c1", 2, True),
+                self.row("c2", 1, True), self.row("c2", 2, False),
+                self.row("c3", 1, True), self.row("c3", 2, False, error="boom"),
+            ])
+            self.write_results(path_b, [
+                self.row("c1", 1, True), self.row("c1", 2, False),
+                self.row("c2", 1, False), self.row("c2", 2, False),
+                self.row("c3", 1, True), self.row("c3", 2, True),
+            ])
+            records_a = cq._read_records(path_a)
+            records_b = cq._read_records(path_b)
+            self.assertEqual(records_a["c1"]["correct"], 1.0)
+            self.assertEqual(records_a["c2"]["correct"], 0.5)
+            paired = cq.paired_analysis(records_a, records_b)
+            self.assertEqual(paired["paired_cases"], 2)
+            self.assertEqual(paired["repeated_cases"], 2)
+            self.assertEqual(paired["excluded"]["error_pairs"], 1)
+            self.assertEqual(paired["delta_accuracy"], -0.5)
+            self.assertEqual(paired["ci95"], [-0.5, -0.5])
+            self.assertIsNone(paired["mcnemar"])
+
+    def test_render_and_json_include_repeat_agreement(self):
+        summary = CompareTests.make_summary(self, "m", 0.5, 10.0)
+        summary["repeat"] = {"agreement": 0.75}
+        paired = cq.paired_analysis(
+            {"c1": {"correct": 1.0, "attempts": 2, "error": None}},
+            {"c1": {"correct": 0.5, "attempts": 2, "error": None}},
+        )
+        text = cq.render("a", summary, "b", summary, paired=paired)
+        self.assertIn("repeat agreement", text)
+        self.assertIn("75.0%", text)
+        self.assertIn("averaged within each independent case", text)
+        self.assertNotIn("McNemar p =", text)
+        report = cq.as_json("a", summary, "b", summary, paired=paired)
+        self.assertEqual(report["a"]["repeat"]["agreement"], 0.75)
+        self.assertIsNone(report["paired"]["mcnemar"])
 
 
 class LatencyPercentileTests(unittest.TestCase):

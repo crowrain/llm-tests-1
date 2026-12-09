@@ -541,6 +541,69 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _repeat_index(record: dict[str, Any]) -> int:
+    value = record.get("repeat", 1)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"invalid repeat index {value!r} for case {record.get('id')!r}")
+    return value
+
+
+def summarize_repeats(records: list[dict[str, Any]], repeat_count: int) -> dict[str, Any]:
+    """Measure verdict stability without counting attempts as independent cases.
+
+    Agreement is the fraction of cases whose correctness verdict is identical in all
+    ``repeat_count`` attempts. A case with an infrastructure error or a missing attempt
+    is excluded rather than silently treated as stable or unstable. The per-repeat
+    accuracy rows make systematic drift visible alongside that case-level agreement.
+    """
+    if repeat_count < 2:
+        raise ValueError("repeat_count must be at least 2")
+    by_case: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        by_case.setdefault(record["id"], []).append(record)
+    expected_indices = set(range(1, repeat_count + 1))
+    stable = 0
+    unstable_ids: list[str] = []
+    error_cases = incomplete_cases = 0
+    for case_id, attempts in by_case.items():
+        if len(attempts) != repeat_count or {_repeat_index(record) for record in attempts} != expected_indices:
+            incomplete_cases += 1
+            continue
+        if any(record.get("error") for record in attempts):
+            error_cases += 1
+            continue
+        if len({bool(record["correct"]) for record in attempts}) == 1:
+            stable += 1
+        else:
+            unstable_ids.append(case_id)
+    evaluated = stable + len(unstable_ids)
+    per_repeat = []
+    for index in range(1, repeat_count + 1):
+        attempts = [record for record in records if _repeat_index(record) == index]
+        summary = summarize(attempts)
+        per_repeat.append({
+            "repeat": index,
+            **{
+                key: summary[key]
+                for key in (
+                    "total", "correct", "accuracy", "errors", "scored",
+                    "accuracy_excluding_errors", "truncated",
+                )
+            },
+        })
+    return {
+        "count": repeat_count,
+        "cases": len(by_case),
+        "evaluated_cases": evaluated,
+        "agreement": stable / evaluated if evaluated else None,
+        "stable_cases": stable,
+        "unstable_cases": len(unstable_ids),
+        "unstable_case_ids": sorted(unstable_ids),
+        "excluded": {"error_cases": error_cases, "incomplete_cases": incomplete_cases},
+        "per_repeat": per_repeat,
+    }
+
+
 # --- Run loop ---------------------------------------------------------------------
 
 
@@ -647,8 +710,9 @@ def _emit(
         record["run_id"] = run_id
     output.write(json.dumps(record, ensure_ascii=False) + "\n")
     output.flush()
+    repeat = f"r{record['repeat']}/{record['repeat_count']} " if "repeat" in record else ""
     print(
-        f"{model} {done}/{total} {case['category']} "
+        f"{model} {repeat}{done}/{total} {case['category']} "
         f"{'OK' if record['correct'] else 'FAIL'} elapsed={time.monotonic() - started:.0f}s",
         flush=True,
     )
@@ -664,6 +728,8 @@ def run_cases(
     retry_delay: float = 5.0,
     tolerate_errors: bool = True,
     skip: frozenset[str] = frozenset(),
+    skip_attempts: frozenset[tuple[str, int]] = frozenset(),
+    repeat: int = 1,
     send_seed: bool = True,
     send_reasoning_effort: bool = True,
     concurrency: int = 1,
@@ -674,7 +740,7 @@ def run_cases(
     run_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Send each case to the endpoint, score the answer and stream one JSONL record per
-    case to ``output``. Returns the records of the cases actually sent.
+    case attempt to ``output``. Returns the records of the attempts actually sent.
 
     ``label`` names the deployment in progress lines (the model id is still what gets
     requested), matching the interleave, so two runs of one model id on two deployments
@@ -682,15 +748,25 @@ def run_cases(
 
     With ``tolerate_errors`` a request that fails after retries is recorded with ``error``
     and the run continues; otherwise the first such failure aborts the run. Cases whose id
-    is in ``skip`` are not sent (used by ``--resume`` to continue an interrupted run).
-    With ``concurrency`` greater than one, cases are sent by parallel worker threads and
+    is in ``skip`` are not sent; ``skip_attempts`` skips individual (case id, repeat index)
+    pairs when a repeated run resumes. Repeats run in rounds, not N copies back to back.
+    With ``concurrency`` greater than one, attempts are sent by parallel worker threads and
     records stream in completion order; per-case wall-clock (elapsed_seconds) then
     overlaps, so the run measures throughput under load, not per-case latency.
     """
+    if repeat < 1:
+        raise ValueError("repeat must be at least 1")
     name = label or model
-    pending = [case for case in cases if case["id"] not in skip]
-    if skip:
-        print(f"{name} resuming: {len(skip)} of {len(cases)} cases already recorded, skipping them", flush=True)
+    pending = [
+        (case, repeat_index)
+        for repeat_index in range(1, repeat + 1)
+        for case in cases
+        if case["id"] not in skip and (case["id"], repeat_index) not in skip_attempts
+    ]
+    skipped = len(cases) * repeat - len(pending)
+    if skipped:
+        unit = "cases" if repeat == 1 else "case attempts"
+        print(f"{name} resuming: {skipped} of {len(cases) * repeat} {unit} already recorded, skipping them", flush=True)
     if concurrency > 1:
         print(
             f"{name} concurrency={concurrency}: requests overlap, per-case elapsed_seconds "
@@ -707,18 +783,29 @@ def run_cases(
         send_reasoning_effort=send_reasoning_effort,
         api_key=api_key,
     )
+
+    def stamp(record: dict[str, Any], repeat_index: int) -> None:
+        if repeat > 1:
+            record["repeat"] = repeat_index
+            record["repeat_count"] = repeat
+
     if concurrency <= 1:
-        for case in pending:
+        for case, repeat_index in pending:
             record = _process_case(base_url, model, case, **worker_kwargs)
+            stamp(record, repeat_index)
             _emit(output, name, len(records) + 1, len(pending), case, record, started, elapsed_offset, run_id)
             records.append(record)
     else:
         pool = ThreadPoolExecutor(max_workers=concurrency)
-        futures = {pool.submit(_process_case, base_url, model, case, **worker_kwargs): case for case in pending}
+        futures = {
+            pool.submit(_process_case, base_url, model, case, **worker_kwargs): (case, repeat_index)
+            for case, repeat_index in pending
+        }
         try:
             for future in as_completed(futures):
-                case = futures[future]
+                case, repeat_index = futures[future]
                 record = future.result()  # propagates worker exceptions (abort mode)
+                stamp(record, repeat_index)
                 _emit(output, name, len(records) + 1, len(pending), case, record, started, elapsed_offset, run_id)
                 records.append(record)
         finally:
@@ -737,6 +824,8 @@ def run_cases_interleaved(
     retry_delay: float,
     tolerate_errors: bool,
     skip_by_model: dict[str, frozenset[str]],
+    skip_attempts_by_model: dict[str, frozenset[tuple[str, int]]] | None = None,
+    repeat: int = 1,
     send_seed: bool = True,
     send_reasoning_effort: bool = True,
     api_keys: list[str | None] | None = None,
@@ -748,8 +837,11 @@ def run_cases_interleaved(
     """Strict A/B interleave: for every case, ask each model in turn, one request in
     flight at a time. Each model's answers thus span the same time window, so machine
     drift (heat, cache) cannot systematically favour one side, and no run distorts the
-    other's throughput. Records stream to each model's own output in request order.
+    other's throughput. Repeats add an outer round-robin loop and retain the same
+    per-case A/B order. Records stream to each model's own output in request order.
     """
+    if repeat < 1:
+        raise ValueError("repeat must be at least 1")
     run_labels = labels if labels is not None else models
     if len(run_labels) != len(models):
         raise ValueError("labels and models must have the same length")
@@ -761,46 +853,62 @@ def run_cases_interleaved(
         raise ValueError("base_urls and models must have the same length")
     if api_keys is not None and len(api_keys) != len(models):
         raise ValueError("api_keys and models must have the same length")
+    attempt_skips = skip_attempts_by_model or {}
     records_by_model: dict[str, list[dict[str, Any]]] = {label: [] for label in run_labels}
     pending_by_model = {
-        label: [case for case in cases if case["id"] not in skip_by_model[label]] for label in run_labels
+        label: [
+            (case, repeat_index)
+            for repeat_index in range(1, repeat + 1)
+            for case in cases
+            if case["id"] not in skip_by_model[label]
+            and (case["id"], repeat_index) not in attempt_skips.get(label, frozenset())
+        ]
+        for label in run_labels
     }
     for label in run_labels:
-        if skip_by_model[label]:
+        skipped = len(cases) * repeat - len(pending_by_model[label])
+        if skipped:
+            unit = "cases" if repeat == 1 else "case attempts"
             print(
-                f"{label} resuming: {len(skip_by_model[label])} of {len(cases)} cases "
+                f"{label} resuming: {skipped} of {len(cases) * repeat} {unit} "
                 f"already recorded, skipping them",
                 flush=True,
             )
     keys = api_keys if api_keys is not None else [None] * len(models)
     started = started_at if started_at is not None else time.monotonic()
-    for case in cases:
-        for label, model, base_url, api_key in zip(run_labels, models, base_urls, keys):
-            if case["id"] in skip_by_model[label]:
-                continue
-            record = _process_case(
-                base_url,
-                model,
-                case,
-                timeout=timeout,
-                retry_delay=retry_delay,
-                tolerate_errors=tolerate_errors,
-                send_seed=send_seed,
-                send_reasoning_effort=send_reasoning_effort,
-                api_key=api_key,
-            )
-            _emit(
-                outputs[label],
-                label,
-                len(records_by_model[label]) + 1,
-                len(pending_by_model[label]),
-                case,
-                record,
-                started,
-                (elapsed_offsets or {}).get(label, 0.0),
-                (run_ids or {}).get(label),
-            )
-            records_by_model[label].append(record)
+    for repeat_index in range(1, repeat + 1):
+        for case in cases:
+            for label, model, base_url, api_key in zip(run_labels, models, base_urls, keys):
+                if case["id"] in skip_by_model[label] or (case["id"], repeat_index) in attempt_skips.get(
+                    label, frozenset()
+                ):
+                    continue
+                record = _process_case(
+                    base_url,
+                    model,
+                    case,
+                    timeout=timeout,
+                    retry_delay=retry_delay,
+                    tolerate_errors=tolerate_errors,
+                    send_seed=send_seed,
+                    send_reasoning_effort=send_reasoning_effort,
+                    api_key=api_key,
+                )
+                if repeat > 1:
+                    record["repeat"] = repeat_index
+                    record["repeat_count"] = repeat
+                _emit(
+                    outputs[label],
+                    label,
+                    len(records_by_model[label]) + 1,
+                    len(pending_by_model[label]),
+                    case,
+                    record,
+                    started,
+                    (elapsed_offsets or {}).get(label, 0.0),
+                    (run_ids or {}).get(label),
+                )
+                records_by_model[label].append(record)
     return records_by_model
 
 
@@ -1242,6 +1350,13 @@ def main(
     )
     parser.add_argument("--limit", type=int, help="run at most this many of the selected cases")
     parser.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        metavar="N",
+        help="run every selected case N times and report run-to-run verdict agreement",
+    )
+    parser.add_argument(
         "--no-reasoning-effort",
         action="store_true",
         help="do not send reasoning_effort (for servers that reject unknown payload fields)",
@@ -1264,6 +1379,8 @@ def main(
         raise SystemExit("--resume and --overwrite are opposites: one continues a run, the other replaces it")
     if args.concurrency < 1:
         raise SystemExit("--concurrency must be at least 1")
+    if args.repeat < 1:
+        raise SystemExit("--repeat must be at least 1")
     models = [model.strip() for model in args.model.split(",")]
     if any(not model for model in models):
         raise SystemExit("--model contains an empty model id")
@@ -1335,8 +1452,29 @@ def main(
             if args.resume else []
         )
         seen_ids = {record["id"] for record in records}
-        if len(seen_ids) != len(records):
-            raise SystemExit(f"{results_path.name} contains duplicate case ids; refusing an ambiguous resume")
+        seen_attempts: set[tuple[str, int]] = set()
+        for record in records:
+            try:
+                repeat_index = _repeat_index(record)
+            except ValueError as error:
+                raise SystemExit(f"{results_path.name}: {error}") from error
+            repeat_count = record.get("repeat_count", 1)
+            if (
+                isinstance(repeat_count, bool)
+                or not isinstance(repeat_count, int)
+                or repeat_count != args.repeat
+                or repeat_index > args.repeat
+            ):
+                raise SystemExit(
+                    f"{results_path.name} was recorded with --repeat {repeat_count!r}; "
+                    f"resume with the same --repeat value or use another --output-dir"
+                )
+            key = (record["id"], repeat_index)
+            if key in seen_attempts:
+                raise SystemExit(
+                    f"{results_path.name} contains duplicate case/repeat {key!r}; refusing an ambiguous resume"
+                )
+            seen_attempts.add(key)
         unknown = sorted(seen_ids - {case["id"] for case in all_fixtures})
         if unknown:
             raise SystemExit(
@@ -1380,6 +1518,7 @@ def main(
             "path": results_path,
             "records": records,
             "seen": frozenset(seen_ids),
+            "seen_attempts": frozenset(seen_attempts),
             "probe_records": probe_records,
             "probe_seen": frozenset(probe_ids),
             "elapsed_offset": (
@@ -1409,7 +1548,8 @@ def main(
                 timeout=timeout,
                 retry_delay=retry_delay,
                 tolerate_errors=tolerate_errors,
-                skip=states[label]["seen"],
+                skip_attempts=states[label]["seen_attempts"],
+                repeat=args.repeat,
                 send_seed=not args.no_seed,
                 send_reasoning_effort=not args.no_reasoning_effort,
                 concurrency=args.concurrency,
@@ -1433,7 +1573,9 @@ def main(
                 timeout=timeout,
                 retry_delay=retry_delay,
                 tolerate_errors=tolerate_errors,
-                skip_by_model={label: states[label]["seen"] for label in labels},
+                skip_by_model={label: frozenset() for label in labels},
+                skip_attempts_by_model={label: states[label]["seen_attempts"] for label in labels},
+                repeat=args.repeat,
                 send_seed=not args.no_seed,
                 send_reasoning_effort=not args.no_reasoning_effort,
                 api_keys=api_keys,
@@ -1479,6 +1621,8 @@ def main(
         summary["prefill_by_length"] = summarize_prefill(
             prefill_probes(recorded_cases, profile), states[label]["probe_records"]
         )
+        if args.repeat > 1:
+            summary["repeat"] = summarize_repeats(records, args.repeat)
         summary.update(
             {
                 "model": model,
@@ -1499,6 +1643,7 @@ def main(
                         "seed": None if args.no_seed else 20260926,
                         "reasoning_effort": None if args.no_reasoning_effort else "medium",
                         "concurrency": args.concurrency,
+                        "repeat": args.repeat,
                         "system_sha256": hashlib.sha256(SYSTEM.encode()).hexdigest(),
                     },
                 },

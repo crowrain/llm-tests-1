@@ -9,7 +9,9 @@ errors, decode speed, and separate prefill rates by input length and cache state
 
 When the results-<label>.jsonl files sit next to the summaries, the comparison
 also runs a paired per-case analysis: a McNemar test over the discordant cases
-and a 95% confidence interval for the accuracy delta. Error records and cases
+and a 95% confidence interval for the accuracy delta. Repeated attempts are
+averaged within each case, so they do not inflate the independent sample size;
+McNemar is omitted for those fractional per-case means. Error records and cases
 missing on either side are excluded from the pairing, matching the
 accuracy_excluding_errors convention; --no-paired skips this step.
 
@@ -82,8 +84,12 @@ def compatibility_issues(s_a: dict[str, Any], s_b: dict[str, Any]) -> list[str]:
         ("probe_sha256", "full prefill probe set"),
         ("probe_selection_sha256", "recorded prefill probes"),
     ):
-        if identity_a.get(key) != identity_b.get(key):
-            issues.append(f"{description} differs ({identity_a.get(key)!r} != {identity_b.get(key)!r})")
+        value_a, value_b = identity_a.get(key), identity_b.get(key)
+        if key == "request_options" and isinstance(value_a, dict) and isinstance(value_b, dict):
+            # Summaries written before --repeat existed implicitly used one attempt.
+            value_a, value_b = {"repeat": 1, **value_a}, {"repeat": 1, **value_b}
+        if value_a != value_b:
+            issues.append(f"{description} differs ({value_a!r} != {value_b!r})")
     return issues
 
 
@@ -116,20 +122,25 @@ def paired_analysis(records_a: dict[str, dict], records_b: dict[str, dict]) -> d
 
     Only cases scored on both sides count: error records are infrastructure,
     not quality, and unmatched ids are not common work. The confidence
-    interval is a paired Wald interval over the per-case correctness
-    differences (each +1, 0 or -1), second minus first.
+    interval is a paired Wald interval over per-case correctness differences,
+    second minus first. Repeated attempts are averaged within each case, so they
+    do not inflate the sample size; McNemar remains limited to binary single runs.
     """
     ids_a, ids_b = set(records_a), set(records_b)
-    both_correct = only_a = only_b = both_wrong = error_pairs = 0
-    differences: list[int] = []
+    both_correct = only_a = only_b = both_wrong = error_pairs = repeated_cases = 0
+    differences: list[float] = []
     for case_id in sorted(ids_a & ids_b):
         rec_a, rec_b = records_a[case_id], records_b[case_id]
         if rec_a.get("error") or rec_b.get("error"):
             error_pairs += 1
             continue
-        correct_a, correct_b = bool(rec_a.get("correct")), bool(rec_b.get("correct"))
-        differences.append(int(correct_b) - int(correct_a))
-        if correct_a and correct_b:
+        repeated = rec_a.get("attempts", 1) > 1 or rec_b.get("attempts", 1) > 1
+        correct_a = float(rec_a.get("correct", False)) if repeated else float(bool(rec_a.get("correct")))
+        correct_b = float(rec_b.get("correct", False)) if repeated else float(bool(rec_b.get("correct")))
+        differences.append(correct_b - correct_a)
+        if repeated:
+            repeated_cases += 1
+        elif correct_a and correct_b:
             both_correct += 1
         elif correct_a:
             only_a += 1
@@ -144,9 +155,13 @@ def paired_analysis(records_a: dict[str, dict], records_b: dict[str, dict]) -> d
         variance = sum((d - delta) ** 2 for d in differences) / (n - 1)
         half_width = 1.96 * math.sqrt(variance / n)
         ci95 = [delta - half_width, delta + half_width]
-    method, p_value = mcnemar_pvalue(only_a, only_b)
+    mcnemar = None
+    if not repeated_cases:
+        method, p_value = mcnemar_pvalue(only_a, only_b)
+        mcnemar = {"method": method, "p_value": p_value}
     return {
         "paired_cases": n,
+        "repeated_cases": repeated_cases,
         "both_correct": both_correct,
         "only_a": only_a,
         "only_b": only_b,
@@ -158,7 +173,7 @@ def paired_analysis(records_a: dict[str, dict], records_b: dict[str, dict]) -> d
         },
         "delta_accuracy": delta,
         "ci95": ci95,
-        "mcnemar": {"method": method, "p_value": p_value},
+        "mcnemar": mcnemar,
     }
 
 
@@ -176,14 +191,29 @@ def _results_path(path: Path) -> Path | None:
 
 
 def _read_records(path: Path) -> dict[str, dict]:
-    records: dict[str, dict] = {}
+    grouped: dict[str, list[dict]] = {}
     with path.open(encoding="utf-8") as handle:
         for line in handle:
             if not line.strip():
                 continue
             record = json.loads(line)
             if isinstance(record, dict) and isinstance(record.get("id"), str):
-                records[record["id"]] = record
+                grouped.setdefault(record["id"], []).append(record)
+    records: dict[str, dict] = {}
+    for case_id, attempts in grouped.items():
+        if len(attempts) == 1 or not any("repeat" in record for record in attempts):
+            records[case_id] = attempts[-1]
+            continue
+        # Cases, not attempts, are the independent units in a paired comparison.
+        # An infrastructure error in any repeat excludes the whole case on that side.
+        records[case_id] = {
+            "id": case_id,
+            "correct": sum(bool(record.get("correct")) for record in attempts) / len(attempts),
+            "error": (
+                "one or more repeated requests failed" if any(record.get("error") for record in attempts) else None
+            ),
+            "attempts": len(attempts),
+        }
     return records
 
 
@@ -282,6 +312,10 @@ def render(
     lines.append(row("truncated", _count(trunc_a), _count(trunc_b), _signed(trunc_a, trunc_b)))
     err_a, err_b = s_a.get("errors"), s_b.get("errors")
     lines.append(row("errors", _count(err_a), _count(err_b), _signed(err_a, err_b)))
+    if s_a.get("repeat") or s_b.get("repeat"):
+        repeat_a = (s_a.get("repeat") or {}).get("agreement")
+        repeat_b = (s_b.get("repeat") or {}).get("agreement")
+        lines.append(row("repeat agreement", _pct(repeat_a), _pct(repeat_b)))
     lines.append("")
     lines.append("By category (accuracy, Δ = second − first)")
     categories = sorted(set(s_a.get("by_category", {})) | set(s_b.get("by_category", {})))
@@ -329,10 +363,13 @@ def render(
     if paired:
         excluded = paired["excluded"]
         lines.extend(("", f"Paired comparison ({paired['paired_cases']} cases scored by both)"))
-        lines.append(
-            f"  both correct {paired['both_correct']}, only {name_a} {paired['only_a']}, "
-            f"only {name_b} {paired['only_b']}, both wrong {paired['both_wrong']}"
-        )
+        if paired.get("repeated_cases"):
+            lines.append("  repeated attempts are averaged within each independent case")
+        else:
+            lines.append(
+                f"  both correct {paired['both_correct']}, only {name_a} {paired['only_a']}, "
+                f"only {name_b} {paired['only_b']}, both wrong {paired['both_wrong']}"
+            )
         lines.append(
             f"  excluded: {excluded['error_pairs']} error pairs, "
             f"{excluded['only_in_a']} only in {name_a}, {excluded['only_in_b']} only in {name_b}"
@@ -343,12 +380,15 @@ def render(
             interval = f", 95% CI [{100 * ci[0]:+.2f}, {100 * ci[1]:+.2f}] pp" if ci else ""
             lines.append(f"  accuracy delta {delta_pp:+.2f} pp{interval}")
         mcnemar = paired["mcnemar"]
-        p_value = mcnemar["p_value"]
-        verdict = "not significant" if p_value >= 0.05 else "significant"
-        lines.append(
-            f"  McNemar p = {p_value:.4f} ({mcnemar['method']}; discordant "
-            f"{paired['only_a']} vs {paired['only_b']}) — {verdict} at alpha 0.05"
-        )
+        if mcnemar is None:
+            lines.append("  McNemar is not applicable to fractional per-case repeat means")
+        else:
+            p_value = mcnemar["p_value"]
+            verdict = "not significant" if p_value >= 0.05 else "significant"
+            lines.append(
+                f"  McNemar p = {p_value:.4f} ({mcnemar['method']}; discordant "
+                f"{paired['only_a']} vs {paired['only_b']}) — {verdict} at alpha 0.05"
+            )
     return "\n".join(lines)
 
 
@@ -366,6 +406,7 @@ def as_json(
                 "truncated",
                 "errors",
                 "answer_empty",
+                "repeat",
                 "median_decode_tps",
                 "decode_tps_p5",
                 "decode_tps_p95",
