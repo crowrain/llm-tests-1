@@ -8,6 +8,14 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Windows CI and UTF-8 file I/O
+
+- The test matrix now runs on `windows-latest` as well as `ubuntu-24.04`, on both
+  documented Python versions. All fixture/summary/results reads and writes are
+  explicitly UTF-8: the cp1251 `fixtures.json` crash from RESULTS.md footnote 20
+  can no longer depend on the platform code page, and a regression test round-trips
+  non-ASCII fixture text (`a4acac8`).
+
 ### Results table integrity
 
 - `render_results.py` generates RESULTS.md rows from `summary-<label>.json`

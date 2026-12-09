@@ -4,6 +4,7 @@ Run from the repository root with:  python3 -m unittest discover -v
 """
 
 import io
+import itertools
 import json
 import math
 import re
@@ -177,7 +178,9 @@ class PrefillTests(unittest.TestCase):
             "usage": {"prompt_tokens": 120, "prompt_tokens_details": {"cached_tokens": 20}},
             "timings": {"prompt_n": 100, "cache_n": 20, "prompt_ms": 500},
         }
-        with mock.patch.object(qc, "request", return_value=response):
+        with mock.patch.object(qc, "request", return_value=response), mock.patch.object(
+            qc.time, "monotonic", side_effect=itertools.count(100.0, 0.25)
+        ):
             record = qc._process_prefill_probe(
                 "http://x", "m", probe, timeout=1, retry_delay=0,
                 tolerate_errors=True, send_seed=True, send_reasoning_effort=True, api_key=None,
@@ -212,7 +215,9 @@ class PrefillTests(unittest.TestCase):
     def test_standard_usage_still_yields_wall_rate_without_cache_telemetry(self):
         probe = qc.prefill_probes([{"category": "gsm8k", "prompt": "q"}], "express")[0]
         response = {"choices": [{"message": {"content": "OK"}}], "usage": {"prompt_tokens": 100}}
-        with mock.patch.object(qc, "request", return_value=response):
+        with mock.patch.object(qc, "request", return_value=response), mock.patch.object(
+            qc.time, "monotonic", side_effect=itertools.count(100.0, 0.25)
+        ):
             record = qc._process_prefill_probe(
                 "http://x", "m", probe, timeout=1, retry_delay=0,
                 tolerate_errors=True, send_seed=True, send_reasoning_effort=True, api_key=None,
@@ -1127,7 +1132,10 @@ class PrefillMainTests(unittest.TestCase):
                 }
 
             argv = ["prog", "--model", "m", "--output-dir", str(out_dir)]
+            # A fully mocked run finishes instantly; coarse platform clocks (Windows
+            # 3.9) would record elapsed_seconds 0.0, so the clock is deterministic.
             with mock.patch.object(sys, "argv", argv), mock.patch.object(qc, "request", side_effect=fake_request), \
+                    mock.patch.object(qc.time, "monotonic", side_effect=itertools.count(100.0, 0.25)), \
                     mock.patch("sys.stdout", io.StringIO()):
                 qc.main(lambda: fixtures, timeout=1, retry_delay=0, tolerate_errors=True,
                         description="t", profile="express")
@@ -1149,7 +1157,10 @@ class PrefillMainTests(unittest.TestCase):
                 qc.main(lambda: fixtures, timeout=1, retry_delay=0, tolerate_errors=True,
                         description="t", profile="express")
             resumed = json.loads((out_dir / "summary-m.json").read_text())
-            self.assertGreaterEqual(resumed["elapsed_seconds"], first_summary["elapsed_seconds"])
+            # A no-op resume must not lose accumulated active time; any new work only
+            # adds on top. The 1e-9 slack covers float summation-order noise between
+            # the whole-run subtraction and the per-record checkpoint sum.
+            self.assertGreaterEqual(resumed["elapsed_seconds"], first_summary["elapsed_seconds"] - 1e-9)
             self.assertEqual(resumed["run_id"], first_summary["run_id"])
             self.assertEqual(len((out_dir / "prefill-m.jsonl").read_text().splitlines()), 6)
 
@@ -1777,6 +1788,26 @@ class LatencyPercentileTests(unittest.TestCase):
         self.assertEqual(data["a"]["decode_tps_p5"], 8.0)
         self.assertEqual(data["a"]["median_ttft_ms"], 200.0)
         self.assertIsNone(data["b"]["decode_tps_p5"])
+
+
+class Utf8IoTests(unittest.TestCase):
+    """File I/O is UTF-8 regardless of the platform locale.
+
+    Regression for the Windows cp1251 failure: writing fixtures with
+    ensure_ascii=False but no encoding crashed on any non-ASCII case text.
+    """
+
+    def test_fixtures_roundtrip_non_ascii(self):
+        cases = [
+            {
+                "id": "c1", "category": "gsm8k", "max_tokens": 16,
+                "prompt": "Вычисли ≈ 42 — «тест» 🟩", "expected": "42",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixtures.json"
+            qc.write_fixtures(path, cases, profile="expanded")
+            self.assertEqual(qc.load_fixtures(path, profile="expanded"), cases)
 
 
 class ResultsTableTests(unittest.TestCase):

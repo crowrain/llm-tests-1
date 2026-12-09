@@ -7,12 +7,14 @@ on:
 
 jobs:
   test:
-    # Pinned runner: ubuntu-latest moved to 26.04, whose setup-python cache has no
-    # 3.9 build, so the minimum-supported job failed before running any test.
-    runs-on: ubuntu-24.04
+    # Pinned Ubuntu runner: ubuntu-latest moved to 26.04, whose setup-python cache
+    # has no 3.9 build. Windows covers the locale-sensitive file I/O paths: the
+    # cp1251 fixtures crash was once caught only by hand, never by a Linux runner.
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-24.04, windows-latest]
         # The documented range: minimum supported (3.9) and the newest tested (3.14).
         python-version: ["3.9", "3.14"]
     steps:

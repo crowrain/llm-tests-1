@@ -37,7 +37,7 @@ Pair = tuple[str, dict[str, Any]]
 
 
 def _load_summary(path: Path) -> Pair:
-    summary = json.loads(path.read_text())
+    summary = json.loads(path.read_text(encoding="utf-8"))
     name = summary.get("label") or summary.get("model") or path.name.removeprefix("summary-").removesuffix(".json")
     return name, summary
 
@@ -450,7 +450,7 @@ def main() -> None:
     print(render(name_a, s_a, name_b, s_b, paired=paired), flush=True)
     if args.output:
         report = as_json(name_a, s_a, name_b, s_b, paired=paired)
-        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

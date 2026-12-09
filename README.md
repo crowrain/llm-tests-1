@@ -309,7 +309,7 @@ their own labels, so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, concurrency, interleave) helpers are covered by
-172 stdlib-only regression tests (no endpoint and no network needed — the request
+173 stdlib-only regression tests (no endpoint and no network needed — the request
 layer is mocked, including the markdown, degenerate-response and fixture-header
 regressions above):
 
@@ -328,7 +328,9 @@ ruff check .
 ```
 
 Both run automatically on every push to `main` and on pull requests via GitHub Actions:
-the tests on Python 3.9 and 3.14 (`fail-fast: false`), the lint once, on a pinned ruff.
+the tests on Ubuntu and Windows with Python 3.9 and 3.14 (`fail-fast: false`), the lint
+once, on a pinned ruff. The Windows jobs cover the locale-sensitive file I/O: all harness
+file reads and writes are explicitly UTF-8, independent of the platform code page.
 A third CI job runs `python3 render_results.py --check`, verifying that every number in
 the published RESULTS.md tables matches the summary it links — see
 [How to add a result](RESULTS.md#как-добавить-результат) for the row generator.
