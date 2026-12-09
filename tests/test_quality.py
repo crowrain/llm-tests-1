@@ -1132,7 +1132,10 @@ class PrefillMainTests(unittest.TestCase):
                 }
 
             argv = ["prog", "--model", "m", "--output-dir", str(out_dir)]
+            # A fully mocked run finishes instantly; coarse platform clocks (Windows
+            # 3.9) would record elapsed_seconds 0.0, so the clock is deterministic.
             with mock.patch.object(sys, "argv", argv), mock.patch.object(qc, "request", side_effect=fake_request), \
+                    mock.patch.object(qc.time, "monotonic", side_effect=itertools.count(100.0, 0.25)), \
                     mock.patch("sys.stdout", io.StringIO()):
                 qc.main(lambda: fixtures, timeout=1, retry_delay=0, tolerate_errors=True,
                         description="t", profile="express")
