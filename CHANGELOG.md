@@ -8,6 +8,20 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Coding and MATH-500 benchmarks
+
+- Added a separate 1,164-case benchmark profile with the complete HumanEval (164),
+  full MBPP (500) and MATH-500 (500) test splits. HumanEval and MBPP execute generated
+  Python with hidden unit tests in a child process under a five-second timeout; MATH-500
+  extracts the last balanced boxed answer and compares normalized LaTeX and restricted
+  arithmetic by value. The child process is explicitly not a security sandbox, and the
+  math comparer is not a full computer algebra system (`9f9c011`).
+- Added 26 offline regressions for fixture integrity, hidden-test separation, complete
+  and body-only HumanEval answers, MBPP challenge tests, execution failures, timeouts,
+  code preambles and math equivalence. A live reference-answer smoke check passed all
+  HumanEval and MATH-500 cases and 498/500 MBPP cases; upstream task ids 180 and 493,
+  whose reference solutions disagree with their own asserts, remain verbatim (`9f9c011`).
+
 ### JSON Schema and tool calling
 
 - Added a separate 36-case capability profile: twelve classic free-generation JSON
