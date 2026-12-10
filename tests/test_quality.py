@@ -16,6 +16,7 @@ from functools import partial
 from pathlib import Path
 from unittest import mock
 
+import capability_cases as cc
 import compare_quality as cq
 import quality_common as qc
 import render_results as rr
@@ -78,6 +79,204 @@ class JsonScoringTests(unittest.TestCase):
     def test_wrong_structure_still_fails(self):
         case = {"id": "x", "category": "instruction_json", "expected": {"ordered": ["fig", "pear", "plum", "apple"]}}
         self.assertFalse(qc.score(case, '{"ordered": ["pear", "fig", "plum", "apple"]}')[0])
+
+
+class CapabilityCaseTests(unittest.TestCase):
+    """The opt-in capability profile extends coverage without moving the classic suites."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = cc.make_cases()
+
+    def group(self, category):
+        return [case for case in self.cases if case["category"] == category]
+
+    def test_profile_has_twelve_cases_per_capability(self):
+        self.assertEqual(len(self.cases), 36)
+        self.assertEqual(len({case["id"] for case in self.cases}), 36)
+        for category in ("instruction_json", "instruction_json_schema", "tool_call"):
+            self.assertEqual(len(self.group(category)), 12)
+
+    def test_free_and_schema_json_cases_are_paired(self):
+        for free in self.group("instruction_json"):
+            constrained = next(case for case in self.cases if case["id"] == free["id"].replace("if_", "if_schema_"))
+            with self.subTest(case=free["id"]):
+                self.assertEqual(constrained["prompt"], free["prompt"])
+                self.assertEqual(constrained["expected"], free["expected"])
+                self.assertNotIn("response_format", free)
+                response_format = constrained["response_format"]
+                self.assertEqual(response_format["type"], "json_schema")
+                self.assertTrue(response_format["json_schema"]["strict"])
+
+    def test_every_expected_json_answer_satisfies_its_strict_schema(self):
+        for case in self.group("instruction_json_schema"):
+            with self.subTest(case=case["id"]):
+                schema = case["response_format"]["json_schema"]["schema"]
+                self.assertTrue(qc.validate_json_schema(case["expected"], schema))
+                self.assertTrue(qc.score(case, json.dumps(case["expected"]))[0])
+
+    def test_tool_cases_offer_all_tools_and_expect_schema_valid_arguments(self):
+        for case in self.group("tool_call"):
+            with self.subTest(case=case["id"]):
+                self.assertEqual(case["tools"], cc.TOOL_DEFINITIONS)
+                self.assertEqual(case["tool_choice"], "auto")
+                name = case["expected"]["name"]
+                definition = next(tool["function"] for tool in case["tools"] if tool["function"]["name"] == name)
+                self.assertTrue(
+                    qc.validate_json_schema(case["expected"]["arguments"], definition["parameters"])
+                )
+
+    def test_capability_fixtures_roundtrip_without_losing_payload_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "fixtures.json"
+            qc.write_fixtures(path, self.cases, "capabilities")
+            self.assertEqual(qc.load_fixtures(path, "capabilities"), self.cases)
+
+
+class CapabilityPayloadTests(unittest.TestCase):
+    def capture(self, case):
+        captured = {}
+
+        def fake_post(url, data, timeout=None, api_key=None):
+            captured["data"] = data
+            return b'{"choices": []}'
+
+        with mock.patch.object(qc, "_post_json", side_effect=fake_post):
+            qc.request("http://x", "m", case)
+        return json.loads(captured["data"])
+
+    def test_classic_case_has_no_capability_fields(self):
+        payload = self.capture({"id": "c", "category": "gsm8k", "prompt": "q", "max_tokens": 32})
+        self.assertNotIn("response_format", payload)
+        self.assertNotIn("tools", payload)
+        self.assertNotIn("tool_choice", payload)
+
+    def test_schema_case_sends_only_its_response_format(self):
+        case = next(case for case in cc.make_cases() if case["category"] == "instruction_json_schema")
+        payload = self.capture(case)
+        self.assertEqual(payload["response_format"], case["response_format"])
+        self.assertNotIn("tools", payload)
+        self.assertNotIn("tool_choice", payload)
+
+    def test_tool_case_sends_tools_and_automatic_selection(self):
+        case = next(case for case in cc.make_cases() if case["category"] == "tool_call")
+        payload = self.capture(case)
+        self.assertEqual(payload["tools"], case["tools"])
+        self.assertEqual(payload["tool_choice"], "auto")
+        self.assertNotIn("response_format", payload)
+
+
+class JsonSchemaValidationTests(unittest.TestCase):
+    def test_integer_and_number_reject_strings_and_booleans(self):
+        self.assertTrue(qc.validate_json_schema(2, {"type": "integer"}))
+        self.assertTrue(qc.validate_json_schema(2.0, {"type": "integer"}))
+        self.assertFalse(qc.validate_json_schema(2.5, {"type": "integer"}))
+        self.assertFalse(qc.validate_json_schema("2", {"type": "integer"}))
+        self.assertFalse(qc.validate_json_schema(True, {"type": "number"}))
+
+    def test_required_and_additional_properties_are_enforced(self):
+        schema = {
+            "type": "object",
+            "properties": {"value": {"type": "integer"}},
+            "required": ["value"],
+            "additionalProperties": False,
+        }
+        self.assertTrue(qc.validate_json_schema({"value": 2}, schema))
+        self.assertFalse(qc.validate_json_schema({}, schema))
+        self.assertFalse(qc.validate_json_schema({"value": 2, "extra": 3}, schema))
+
+    def test_array_items_and_enum_values_are_enforced(self):
+        schema = {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}}
+        self.assertTrue(qc.validate_json_schema(["a", "b"], schema))
+        self.assertFalse(qc.validate_json_schema(["a", 2], schema))
+        self.assertFalse(qc.validate_json_schema(["c"], schema))
+
+    def test_equality_is_type_strict_except_for_json_numbers(self):
+        self.assertTrue(qc.json_values_equal(2, 2.0))
+        self.assertFalse(qc.json_values_equal(True, 1))
+        self.assertFalse(qc.json_values_equal("2", 2))
+        self.assertFalse(qc.json_values_equal([1, 2], [1, 2, 3]))
+
+
+class ToolCallScoringTests(unittest.TestCase):
+    def setUp(self):
+        self.case = next(case for case in cc.make_cases() if case["id"] == "tool_01")
+
+    def calls(self, name="get_weather", arguments=None):
+        if arguments is None:
+            arguments = self.case["expected"]["arguments"]
+        if not isinstance(arguments, str):
+            arguments = json.dumps(arguments)
+        return [{"type": "function", "function": {"name": name, "arguments": arguments}}]
+
+    def test_correct_call_with_string_arguments(self):
+        correct, parsed = qc.score(self.case, "", self.calls())
+        self.assertTrue(correct)
+        self.assertEqual(json.loads(parsed), self.case["expected"])
+
+    def test_object_arguments_are_accepted_for_compatible_servers(self):
+        arguments = self.case["expected"]["arguments"]
+        self.assertTrue(qc.score(self.case, "", self.calls(arguments=arguments))[0])
+
+    def test_wrong_function_name_fails(self):
+        self.assertFalse(qc.score(self.case, "", self.calls(name="convert_temperature"))[0])
+
+    def test_wrong_argument_value_fails(self):
+        arguments = {"location": "London", "unit": "celsius"}
+        self.assertFalse(qc.score(self.case, "", self.calls(arguments=arguments))[0])
+
+    def test_numeric_string_does_not_pass_an_integer_tool_argument(self):
+        case = next(case for case in cc.make_cases() if case["id"] == "tool_07")
+        arguments = {**case["expected"]["arguments"], "top_k": "5"}
+        calls = [{"function": {"name": case["expected"]["name"], "arguments": json.dumps(arguments)}}]
+        self.assertFalse(qc.score(case, "", calls)[0])
+
+    def test_missing_and_extra_arguments_fail(self):
+        for arguments in ({"location": "Paris"}, {"location": "Paris", "unit": "celsius", "extra": 1}):
+            with self.subTest(arguments=arguments):
+                self.assertFalse(qc.score(self.case, "", self.calls(arguments=arguments))[0])
+
+    def test_enum_violation_fails(self):
+        arguments = {"location": "Paris", "unit": "kelvin"}
+        self.assertFalse(qc.score(self.case, "", self.calls(arguments=arguments))[0])
+
+    def test_malformed_and_non_object_arguments_fail(self):
+        for arguments in ("{not json", "[]"):
+            with self.subTest(arguments=arguments):
+                self.assertEqual(qc.score(self.case, "", self.calls(arguments=arguments)), (False, None))
+
+    def test_missing_or_multiple_calls_fail_even_with_text_content(self):
+        for calls in (None, [], self.calls() + self.calls()):
+            with self.subTest(calls=calls):
+                self.assertFalse(qc.score(self.case, "get_weather for Paris", calls)[0])
+
+    def test_process_case_scores_null_content_and_preserves_tool_calls(self):
+        calls = self.calls()
+        response = {
+            "choices": [{
+                "message": {"content": None, "tool_calls": calls},
+                "finish_reason": "tool_calls",
+            }],
+            "timings": {},
+        }
+        with mock.patch.object(qc, "request", return_value=response):
+            record = qc._process_case(
+                "http://x", "m", self.case, timeout=1, retry_delay=0,
+                tolerate_errors=True, send_seed=True, send_reasoning_effort=True,
+            )
+        self.assertTrue(record["correct"])
+        self.assertFalse(record["answer_empty"])
+        self.assertEqual(record["tool_calls"], calls)
+
+    def test_non_array_tool_calls_is_an_infrastructure_error(self):
+        response = {"choices": [{"message": {"content": None, "tool_calls": {}}}], "timings": {}}
+        with mock.patch.object(qc, "request", return_value=response):
+            record = qc._process_case(
+                "http://x", "m", self.case, timeout=1, retry_delay=0,
+                tolerate_errors=True, send_seed=True, send_reasoning_effort=True,
+            )
+        self.assertIsNotNone(record["error"])
+        self.assertFalse(record["correct"])
 
 
 class ExtractionTests(unittest.TestCase):

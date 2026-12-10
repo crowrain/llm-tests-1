@@ -2,47 +2,51 @@
 
 [![tests](https://github.com/crowrain/llm-tests-1/actions/workflows/tests.yml/badge.svg)](https://github.com/crowrain/llm-tests-1/actions/workflows/tests.yml)
 
-Two reproducible A/B quality harnesses for OpenAI-compatible inference endpoints
+Three reproducible A/B quality harnesses for OpenAI-compatible inference endpoints
 (llama.cpp / llama-swap, vLLM, NInfer, or anything else that serves
 `/v1/chat/completions`).
 
 They exist to answer one question honestly: **given the same fixed cases, which
-deployment answers better and how fast?** Cases are pinned by dataset offset, the
-sampler is greedy with a fixed seed, and fixtures are cached to disk, so two runs
-compare the same work.
+deployment answers better and how fast?** Cases are pinned by dataset offset or local
+definitions, the sampler is greedy with a fixed seed, and fixtures are cached to disk,
+so two runs compare the same work.
 
 See the [benchmark results](RESULTS.md) for tested models, hardware, accuracy and speed.
 
-## The two harnesses
+## Harness profiles
 
-| | `test_quality_express_1.py` | `test_quality_expanded_1.py` |
-|---|---|---|
-| Scored cases | 72 | 266 |
-| GSM8K | 30 | 100 |
-| ARC-Challenge | 30 | 100 |
-| MMLU | — | 50 (5 subjects × 10) |
-| JSON instruction following | 12 | 12 |
-| Needle-in-a-haystack | — | 4 (16k / 64k / 128k / 180k) |
-| Timeout per request | 900 s | 1800 s |
-| Retry delay / attempts | 4 s / 3 | 5 s / 3 |
-| Survives a failed request | no | yes |
+| | `test_quality_express_1.py` | `test_quality_expanded_1.py` | `test_quality_capabilities_1.py` |
+|---|---|---|---|
+| Scored cases | 72 | 266 | 36 |
+| GSM8K | 30 | 100 | — |
+| ARC-Challenge | 30 | 100 | — |
+| MMLU | — | 50 (5 subjects × 10) | — |
+| JSON instruction following | 12 | 12 | 12 free + 12 JSON Schema |
+| Tool calling | — | — | 12 |
+| Needle-in-a-haystack | — | 4 (16k / 64k / 128k / 180k) | — |
+| Timeout per request | 900 s | 1800 s | 900 s |
+| Retry delay / attempts | 4 s / 3 | 5 s / 3 | 4 s / 3 |
+| Survives a failed request | no | yes | yes |
 
 Use **express** for a quick read between two candidates, **expanded** when the
 answer matters: it adds knowledge (MMLU) and long context, and it records an
-error instead of aborting the run.
+error instead of aborting the run. Use **capabilities** to compare the same twelve
+JSON tasks with and without a strict schema and to test automatic tool selection.
+It is a separate profile so the established 72/266-case suites and their historical
+results stay unchanged. Unsupported schema or tool requests are recorded as errors.
 
-Both entry points are thin: dataset fetching, the prompt wording, answer extraction,
-scoring, the HTTP layer, the run loop and summary reporting live in `quality_common.py`,
-so the two harnesses cannot drift apart. They differ only in case selection, request
-budget and failure tolerance — asked the same question, both profiles produce the same
-prompt, which a test asserts.
+All entry points are thin: dataset fetching, the prompt wording, answer extraction,
+scoring, the HTTP layer, the run loop and summary reporting live in shared modules,
+so the profiles cannot drift apart. Asked the same question, express and expanded
+produce the same prompt, which a test asserts; the capability profile uses those
+same JSON prompts for its paired free/schema comparison.
 
 After the scored cases, the harness runs separate prefill probes for the lengths present
-in the selected fixtures. Express adds six short requests; a full expanded run adds 30
-requests across `<512`, `16K`, `64K`, `128K`, and `180K/262K`. Each length has three
-distinct prompts, each sent twice in succession. The second request is a cache candidate;
-the report calls it cached only when returned token counters confirm at least 50% reuse.
-The current expanded fixture supplies the 180K case for the final bucket.
+in the selected fixtures. Express and capabilities each add six short requests; a full
+expanded run adds 30 requests across `<512`, `16K`, `64K`, `128K`, and `180K/262K`.
+Each length has three distinct prompts, each sent twice in succession. The second request
+is a cache candidate; the report calls it cached only when returned token counters confirm
+at least 50% reuse. The current expanded fixture supplies the 180K case for the final bucket.
 Probes always run one at a time, even with `--concurrency N` for the scored cases.
 These extra requests can substantially extend a long-context run.
 
@@ -82,6 +86,10 @@ python3 test_quality_express_1.py --model my-model-a --output-dir runs/repeat-ch
 python3 test_quality_expanded_1.py --model my-model-b --output-dir runs/2026-09-27 \
   --categories long_context
 
+# paired free/schema JSON plus tool calling; no external dataset fetch is needed
+python3 test_quality_capabilities_1.py --model my-model-a \
+  --output-dir runs/capabilities-a
+
 # strict A/B interleave: both models answer every case, one request at a time
 python3 test_quality_express_1.py --model my-model-a,my-model-b \
   --base-url http://127.0.0.1:8080,http://127.0.0.1:8081 --output-dir runs/2026-09-27
@@ -96,7 +104,7 @@ OPENAI_API_KEY=sk-... python3 test_quality_express_1.py \
   --model my-model-a --output-dir runs/2026-09-27 --base-url https://endpoint.example
 ```
 
-`test_quality_expanded_1.py` takes the same flags. Flag reference:
+`test_quality_expanded_1.py` and `test_quality_capabilities_1.py` take the same flags. Flag reference:
 
 | Flag | Meaning |
 |---|---|
@@ -284,6 +292,22 @@ by value, so a number the model emits as a string (`"8229"`) still matches `8229
 GSM8K tries the requested `#### n` marker first, then an explicitly stated answer,
 then any trailing number — a marked answer always beats a stray digit.
 
+### Structured output and tool calling
+
+The capability profile sends `response_format: {"type": "json_schema", ...}` only
+for the twelve `instruction_json_schema` cases. Their prompts and expected values
+are identical to the twelve free-generation JSON cases, making the two categories
+a direct comparison of constrained and unconstrained output. Schemas are stored in
+`fixtures.json` alongside the cases.
+
+The twelve `tool_call` cases offer four function definitions with `tool_choice: auto`.
+A correct answer must contain exactly one call, select the expected function and match
+its arguments exactly. Arguments are also validated against the function's JSON Schema:
+missing or extra properties, invalid enum values, wrong array items and numeric strings
+in integer fields all fail. Unlike the free JSON scorer, tool arguments do not coerce
+strings to numbers. A valid tool call with `content: null` is an answer, not an empty
+completion; raw `tool_calls` are retained in the results record.
+
 ### Truncation is not wrongness
 
 A reasoning model can spend its whole token budget before it states an answer.
@@ -292,7 +316,7 @@ That is a budget setting, not a quality result, so it is reported separately:
 - per record — `finish_reason`, `truncated`, `answer_empty`
 - per summary — `truncated`, `answer_empty`, `wrong_and_truncated`,
   `wrong_and_complete`
-- per category — `truncated`, in both harnesses
+- per category — `truncated`, in every profile
 
 If `wrong_and_truncated` is high, raise `max_tokens` before drawing conclusions
 about the model.
@@ -302,7 +326,7 @@ about the model.
 A response that carries no usable choice (`"choices": []`, or a null entry) counts as
 a failed request too, not as an empty answer: there is no completion in it to score.
 
-In `test_quality_expanded_1.py` a request that still fails after retries is
+In the expanded and capability profiles a request that still fails after retries is
 recorded with `error` instead of aborting the run, and the summary counts it
 apart: `errors`, plus `accuracy_excluding_errors`, with error records excluded
 from `answer_empty`, `wrong_and_truncated` and `wrong_and_complete`. A request
@@ -327,9 +351,11 @@ their own labels, so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, repeats, concurrency, interleave) helpers are covered by
-188 stdlib-only regression tests (no endpoint and no network needed — the request
+211 stdlib-only regression tests (no endpoint and no network needed — the request
 layer is mocked, including the markdown, degenerate-response and fixture-header
-regressions above). `tests/golden_responses.json` pins 23 manually verified responses
+regressions above). Capability tests cover paired fixture generation, schema and tool
+payloads, strict argument types, malformed responses and null-content tool calls.
+`tests/golden_responses.json` pins 23 manually verified responses
 from the archived runs, including correct and incorrect verdicts, truncated completions,
 nested JSON and all four long-context lengths. The tests replay every response through
 the current extractor and verify each case against its original `results-*.jsonl` line,

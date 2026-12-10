@@ -318,7 +318,103 @@ def normalize_json_values(value: Any) -> Any:
 # --- Scoring -----------------------------------------------------------------
 
 
-def score(case: dict[str, Any], content: str) -> tuple[bool, str | None]:
+def json_values_equal(actual: Any, expected: Any) -> bool:
+    """Compare JSON values without Python's bool/int equivalence or numeric-string coercion."""
+    if isinstance(actual, bool) or isinstance(expected, bool):
+        return type(actual) is type(expected) and actual == expected
+    if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
+        return actual == expected
+    if isinstance(actual, list) and isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            json_values_equal(left, right) for left, right in zip(actual, expected)
+        )
+    if isinstance(actual, dict) and isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            json_values_equal(actual[key], expected[key]) for key in actual
+        )
+    return type(actual) is type(expected) and actual == expected
+
+
+def json_type_matches(value: Any, type_name: str) -> bool:
+    if type_name == "object":
+        return isinstance(value, dict)
+    if type_name == "array":
+        return isinstance(value, list)
+    if type_name == "string":
+        return isinstance(value, str)
+    if type_name == "boolean":
+        return isinstance(value, bool)
+    if type_name == "integer":
+        return isinstance(value, int) and not isinstance(value, bool) or (
+            isinstance(value, float) and value.is_integer()
+        )
+    if type_name == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if type_name == "null":
+        return value is None
+    return False
+
+
+def validate_json_schema(value: Any, schema: dict[str, Any]) -> bool:
+    """Validate the deterministic JSON Schema subset used by the capability fixtures."""
+    if not schema:
+        return True
+    type_name = schema.get("type")
+    if type_name is not None and not json_type_matches(value, type_name):
+        return False
+    if "enum" in schema and not any(json_values_equal(value, candidate) for candidate in schema["enum"]):
+        return False
+    if isinstance(value, dict):
+        if any(key not in value for key in schema.get("required", [])):
+            return False
+        properties = schema.get("properties", {})
+        if schema.get("additionalProperties") is False and any(key not in properties for key in value):
+            return False
+        if any(key in value and not validate_json_schema(value[key], item) for key, item in properties.items()):
+            return False
+    if isinstance(value, list) and "items" in schema:
+        if any(not validate_json_schema(item, schema["items"]) for item in value):
+            return False
+    return True
+
+
+def score_tool_call(case: dict[str, Any], tool_calls: Any) -> tuple[bool, str | None]:
+    """Require exactly one call with the expected name, arguments and schema-valid types."""
+    if not isinstance(tool_calls, list) or len(tool_calls) != 1 or not isinstance(tool_calls[0], dict):
+        return False, None
+    function = tool_calls[0].get("function")
+    if not isinstance(function, dict):
+        return False, None
+    name = function.get("name")
+    raw_arguments = function.get("arguments")
+    if not isinstance(name, str) or not isinstance(raw_arguments, (str, dict)):
+        return False, None
+    try:
+        arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
+    except (json.JSONDecodeError, TypeError):
+        return False, None
+    if not isinstance(arguments, dict):
+        return False, None
+    parsed = json.dumps({"name": name, "arguments": arguments}, ensure_ascii=False, sort_keys=True)
+    definition = next(
+        (
+            tool.get("function", {})
+            for tool in case.get("tools", [])
+            if isinstance(tool, dict) and tool.get("function", {}).get("name") == name
+        ),
+        {},
+    )
+    schema = definition.get("parameters", {})
+    expected = case["expected"]
+    correct = (
+        name == expected["name"]
+        and validate_json_schema(arguments, schema)
+        and json_values_equal(arguments, expected["arguments"])
+    )
+    return correct, parsed
+
+
+def score(case: dict[str, Any], content: str, tool_calls: Any = None) -> tuple[bool, str | None]:
     """Score one case; return (correct, parsed-answer-or-None).
 
     Reasoning is stripped for every category: a label or digit the model weighed mid-thought
@@ -326,6 +422,8 @@ def score(case: dict[str, Any], content: str) -> tuple[bool, str | None]:
     """
     content = strip_reasoning(content)
     category = case["category"]
+    if category == "tool_call":
+        return score_tool_call(case, tool_calls)
     if category == "gsm8k":
         actual = ""
         for pattern in GSM_PATTERNS:
@@ -442,6 +540,11 @@ def request(
         payload["seed"] = 20260926
     if send_reasoning_effort:
         payload["reasoning_effort"] = "medium"
+    if "response_format" in case:
+        payload["response_format"] = case["response_format"]
+    if "tools" in case:
+        payload["tools"] = case["tools"]
+        payload["tool_choice"] = case.get("tool_choice", "auto")
     data = json.dumps(payload).encode()
     error: Exception | None = None
     for attempt in range(3):
@@ -654,6 +757,11 @@ def _process_case(
             raise RuntimeError(
                 f"response message content is not text or null: {type(raw_content).__name__}"
             )
+        raw_tool_calls = message.get("tool_calls")
+        if raw_tool_calls is not None and not isinstance(raw_tool_calls, list):
+            raise RuntimeError(
+                f"response message tool_calls is not an array or null: {type(raw_tool_calls).__name__}"
+            )
     except Exception as exc:
         if not tolerate_errors:
             raise
@@ -663,13 +771,14 @@ def _process_case(
     choice = response.get("choices", [{}])[0]
     message = choice.get("message", {})
     content = message.get("content") or ""
+    tool_calls = message.get("tool_calls")
     reasoning_content = message.get("reasoning_content")
     finish_reason = choice.get("finish_reason")
     usage = response.get("usage")
     timings = response.get("timings") or {}
     if error is None:
         # A request failure must not be scored: there is no answer to misread.
-        correct, parsed = score(case, content)
+        correct, parsed = score(case, content, tool_calls)
     # A reasoning model can burn the whole budget before it states an answer; that is a
     # different failure from answering wrongly, so record it apart.
     return {
@@ -680,10 +789,11 @@ def _process_case(
         "parsed": parsed,
         "correct": correct,
         "content": content,
+        "tool_calls": tool_calls,
         "reasoning_content": reasoning_content,
         "finish_reason": finish_reason,
         "truncated": finish_reason == "length",
-        "answer_empty": not strip_reasoning(content).strip(),
+        "answer_empty": not strip_reasoning(content).strip() and not tool_calls,
         "usage": usage,
         "timings": timings,
         "elapsed_seconds": time.monotonic() - began,
