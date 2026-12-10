@@ -8,6 +8,16 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### JSON Schema and tool calling
+
+- Added a separate 36-case capability profile: twelve classic free-generation JSON
+  tasks, the same twelve tasks with strict `response_format: json_schema`, and twelve
+  automatic tool-selection cases. The established express and expanded fixtures remain
+  unchanged. Tool scoring requires exactly one call and checks the function name, exact
+  arguments and JSON Schema types; raw calls are preserved even when content is null.
+  Twenty-three new offline tests cover fixtures, request payloads and malformed responses
+  (`d641868`).
+
 ### Golden extraction regressions
 
 - Added a versioned corpus of 23 manually verified real responses from archived runs,
