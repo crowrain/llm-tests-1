@@ -327,9 +327,13 @@ their own labels, so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, repeats, concurrency, interleave) helpers are covered by
-185 stdlib-only regression tests (no endpoint and no network needed — the request
+188 stdlib-only regression tests (no endpoint and no network needed — the request
 layer is mocked, including the markdown, degenerate-response and fixture-header
-regressions above):
+regressions above). `tests/golden_responses.json` pins 23 manually verified responses
+from the archived runs, including correct and incorrect verdicts, truncated completions,
+nested JSON and all four long-context lengths. The tests replay every response through
+the current extractor and verify each case against its original `results-*.jsonl` line,
+so editing the golden fixture cannot silently detach it from the archived evidence:
 
 ```bash
 python3 -m unittest discover -s tests -t . -v
