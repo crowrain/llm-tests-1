@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/crowrain/llm-tests-1/actions/workflows/tests.yml/badge.svg)](https://github.com/crowrain/llm-tests-1/actions/workflows/tests.yml)
 
-Three reproducible A/B quality harnesses for OpenAI-compatible inference endpoints
+Four reproducible A/B quality harnesses for OpenAI-compatible inference endpoints
 (llama.cpp / llama-swap, vLLM, NInfer, or anything else that serves
 `/v1/chat/completions`).
 
@@ -15,25 +15,30 @@ See the [benchmark results](RESULTS.md) for tested models, hardware, accuracy an
 
 ## Harness profiles
 
-| | `test_quality_express_1.py` | `test_quality_expanded_1.py` | `test_quality_capabilities_1.py` |
-|---|---|---|---|
-| Scored cases | 72 | 266 | 36 |
-| GSM8K | 30 | 100 | — |
-| ARC-Challenge | 30 | 100 | — |
-| MMLU | — | 50 (5 subjects × 10) | — |
-| JSON instruction following | 12 | 12 | 12 free + 12 JSON Schema |
-| Tool calling | — | — | 12 |
-| Needle-in-a-haystack | — | 4 (16k / 64k / 128k / 180k) | — |
-| Timeout per request | 900 s | 1800 s | 900 s |
-| Retry delay / attempts | 4 s / 3 | 5 s / 3 | 4 s / 3 |
-| Survives a failed request | no | yes | yes |
+| | `test_quality_express_1.py` | `test_quality_expanded_1.py` | `test_quality_capabilities_1.py` | `test_quality_benchmarks_1.py` |
+|---|---|---|---|---|
+| Scored cases | 72 | 266 | 36 | 1,164 |
+| GSM8K | 30 | 100 | — | — |
+| ARC-Challenge | 30 | 100 | — | — |
+| MMLU | — | 50 (5 subjects × 10) | — | — |
+| JSON instruction following | 12 | 12 | 12 free + 12 JSON Schema | — |
+| Tool calling | — | — | 12 | — |
+| HumanEval / MBPP | — | — | — | 164 / 500 |
+| MATH-500 | — | — | — | 500 |
+| Needle-in-a-haystack | — | 4 (16k / 64k / 128k / 180k) | — | — |
+| Completion tokens per case | 4,096 | 4,096 | 4,096 | 8,192 |
+| Timeout per request | 900 s | 1800 s | 900 s | 1200 s |
+| Retry delay / attempts | 4 s / 3 | 5 s / 3 | 4 s / 3 | 5 s / 3 |
+| Survives a failed request | no | yes | yes | yes |
 
 Use **express** for a quick read between two candidates, **expanded** when the
 answer matters: it adds knowledge (MMLU) and long context, and it records an
 error instead of aborting the run. Use **capabilities** to compare the same twelve
 JSON tasks with and without a strict schema and to test automatic tool selection.
-It is a separate profile so the established 72/266-case suites and their historical
-results stay unchanged. Unsupported schema or tool requests are recorded as errors.
+Use **benchmarks** for the complete standard HumanEval, MBPP and MATH-500 test splits,
+with execution-based coding scores. These are separate profiles so the established
+72/266-case suites and their historical results stay unchanged. Unsupported schema
+or tool requests are recorded as errors.
 
 All entry points are thin: dataset fetching, the prompt wording, answer extraction,
 scoring, the HTTP layer, the run loop and summary reporting live in shared modules,
@@ -58,6 +63,9 @@ These extra requests can substantially extend a long-context run.
 - Network access to `datasets-server.huggingface.co` to build fixtures the first
   time. After that `fixtures.json` is reused and the run is offline apart from the
   endpoint itself.
+- The benchmark profile executes model-generated Python locally to score HumanEval
+  and MBPP. Use it only on a trusted evaluation host; see the security limitation under
+  [Coding and MATH-500](#coding-and-math-500).
 - An endpoint serving `/v1/chat/completions`. If it requires a bearer token (vLLM
   started with `--api-key`, a hosted provider, a proxy in front of llama.cpp), set
   `$OPENAI_API_KEY` or pass `--api-key`.
@@ -90,6 +98,10 @@ python3 test_quality_expanded_1.py --model my-model-b --output-dir runs/2026-09-
 python3 test_quality_capabilities_1.py --model my-model-a \
   --output-dir runs/capabilities-a
 
+# complete coding and math splits; --categories also accepts humaneval, mbpp or math500
+python3 test_quality_benchmarks_1.py --model my-model-a \
+  --output-dir runs/benchmarks-a --categories humaneval,mbpp
+
 # strict A/B interleave: both models answer every case, one request at a time
 python3 test_quality_express_1.py --model my-model-a,my-model-b \
   --base-url http://127.0.0.1:8080,http://127.0.0.1:8081 --output-dir runs/2026-09-27
@@ -104,7 +116,7 @@ OPENAI_API_KEY=sk-... python3 test_quality_express_1.py \
   --model my-model-a --output-dir runs/2026-09-27 --base-url https://endpoint.example
 ```
 
-`test_quality_expanded_1.py` and `test_quality_capabilities_1.py` take the same flags. Flag reference:
+All four entry points take the same flags. Flag reference:
 
 | Flag | Meaning |
 |---|---|
@@ -146,9 +158,9 @@ Empty positions are preserved, so a mixed public/authenticated pair can use
 
 Every request is sent with `temperature=0`, `top_p=1`, `seed=20260926` and
 `reasoning_effort="medium"` (the last two unless disabled above); per-case
-`max_completion_tokens` come from the fixture. New scored fixtures use 4096 for every
-category; existing `fixtures.json` files retain their original limits until rebuilt in a
-new output directory. Prefill probes keep a one-token limit independently. Requests reuse
+`max_completion_tokens` come from the fixture. Express, expanded and capability fixtures
+use 4096 per case; the harder coding/math profile uses 8192. Existing `fixtures.json`
+files retain their original limits until rebuilt in a new output directory. Prefill probes keep a one-token limit independently. Requests reuse
 a keep-alive TCP connection per endpoint, so a run pays the handshake once, not once per
 case; a dead or closed connection is dropped and reconnected on retry.
 
@@ -308,6 +320,36 @@ in integer fields all fail. Unlike the free JSON scorer, tool arguments do not c
 strings to numbers. A valid tool call with `content: null` is an answer, not an empty
 completion; raw `tool_calls` are retained in the results record.
 
+### Coding and MATH-500
+
+The benchmark profile pins the complete standard test splits in dataset order:
+`openai/openai_humaneval` (164), `google-research-datasets/mbpp` config `full` (500),
+and `HuggingFaceH4/MATH-500` (500). Hidden unit tests, reference solutions and MATH
+answers are stored only in the local fixtures, never added to the model prompt.
+Each case allows 8192 completion tokens, including reasoning.
+
+HumanEval accepts either a complete function or a continuation of the supplied starter
+code and runs the dataset's `check(entry_point)` tests. MBPP shows up to three public
+asserts but scores all `test_list` and `challenge_test_list` asserts. The last Python
+fence is preferred. A coding case passes only when its child process exits successfully;
+`parsed` contains `passed` or a concise syntax/assertion/timeout detail.
+
+Generated code runs with the local Python interpreter in a fresh temporary directory,
+with isolated interpreter flags, no standard input and a five-second timeout. This keeps
+failures and infinite loops out of the harness process, but **it is not a security
+sandbox**: filesystem, network, process and memory access are not comprehensively
+restricted. Run only code from endpoints you trust, on a disposable or otherwise
+appropriately isolated evaluation host. Do not treat the child process as protection
+against intentionally malicious generated code.
+
+MATH-500 requires a final `\boxed{...}` and extracts the last brace-balanced box. The
+comparer normalizes common LaTeX formatting and text wrappers, evaluates a restricted
+arithmetic AST (fractions, roots, powers, percentages, `\pi` and tuples), and compares
+numeric values with a tight floating-point tolerance. It never evaluates answer text as
+Python. It is not a full computer algebra system: unsupported symbolic expressions pass
+only when their normalized forms match, so algebraically equivalent but differently
+written symbolic answers can be false negatives.
+
 ### Truncation is not wrongness
 
 A reasoning model can spend its whole token budget before it states an answer.
@@ -326,8 +368,8 @@ about the model.
 A response that carries no usable choice (`"choices": []`, or a null entry) counts as
 a failed request too, not as an empty answer: there is no completion in it to score.
 
-In the expanded and capability profiles a request that still fails after retries is
-recorded with `error` instead of aborting the run, and the summary counts it
+In the expanded, capability and benchmark profiles a request that still fails after
+retries is recorded with `error` instead of aborting the run, and the summary counts it
 apart: `errors`, plus `accuracy_excluding_errors`, with error records excluded
 from `answer_empty`, `wrong_and_truncated` and `wrong_and_complete`. A request
 failure is an infrastructure event, not a data point about the model.
@@ -351,10 +393,12 @@ their own labels, so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, repeats, concurrency, interleave) helpers are covered by
-211 stdlib-only regression tests (no endpoint and no network needed — the request
-layer is mocked, including the markdown, degenerate-response and fixture-header
-regressions above). Capability tests cover paired fixture generation, schema and tool
-payloads, strict argument types, malformed responses and null-content tool calls.
+237 stdlib-only regression tests (no endpoint and no network needed — the request
+layer and dataset fetches are mocked, including the markdown, degenerate-response and
+fixture-header regressions above). Capability tests cover paired fixture generation,
+schema and tool payloads, strict argument types, malformed responses and null-content
+tool calls. Benchmark tests cover complete fixture sizes, hidden-test separation,
+successful and failing code, timeouts, balanced boxed extraction and math equivalence.
 `tests/golden_responses.json` pins 23 manually verified responses
 from the archived runs, including correct and incorrect verdicts, truncated completions,
 nested JSON and all four long-context lengths. The tests replay every response through
@@ -392,6 +436,6 @@ linked to its commit.
 
 MIT — see [LICENSE](LICENSE).
 
-The harnesses fetch public evaluation sets (GSM8K, ARC-Challenge, MMLU) at runtime
-through the HuggingFace datasets server; those datasets carry their own licenses
-and are not redistributed here.
+The harnesses fetch public evaluation sets (GSM8K, ARC-Challenge, MMLU, HumanEval,
+MBPP and MATH-500) at runtime through the HuggingFace datasets server; those datasets
+carry their own licenses and are not redistributed here.

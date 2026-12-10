@@ -424,6 +424,14 @@ def score(case: dict[str, Any], content: str, tool_calls: Any = None) -> tuple[b
     category = case["category"]
     if category == "tool_call":
         return score_tool_call(case, tool_calls)
+    if category in {"humaneval", "mbpp"}:
+        from benchmark_scoring import score_code
+
+        return score_code(case, content)
+    if category == "math500":
+        from benchmark_scoring import score_math
+
+        return score_math(case, content)
     if category == "gsm8k":
         actual = ""
         for pattern in GSM_PATTERNS:
