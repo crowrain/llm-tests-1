@@ -1,0 +1,335 @@
+{
+  "version": 1,
+  "description": "Manually verified real model responses and extraction verdicts.",
+  "cases": [
+    {
+      "name": "gsm8k_marked_integer",
+      "note": "A correct answer using the requested #### marker.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 7
+      },
+      "category": "gsm8k",
+      "expected": "6",
+      "content": "#### 6",
+      "correct": true,
+      "parsed": "6"
+    },
+    {
+      "name": "gsm8k_empty_truncated",
+      "note": "An empty completion truncated by the token budget yields no parsed answer.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 39
+      },
+      "category": "gsm8k",
+      "expected": "21",
+      "content": "",
+      "correct": false,
+      "parsed": null
+    },
+    {
+      "name": "gsm8k_currency_marker",
+      "note": "A currency-formatted final number compares by numeric value.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 82
+      },
+      "category": "gsm8k",
+      "expected": "55",
+      "content": "#### $55",
+      "correct": true,
+      "parsed": "55"
+    },
+    {
+      "name": "arc_numeric_choice",
+      "note": "ARC accepts a numeric option key.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 105
+      },
+      "category": "arc_challenge",
+      "expected": "2",
+      "content": "Answer: 2",
+      "correct": true,
+      "parsed": "2"
+    },
+    {
+      "name": "arc_wrong_letter",
+      "note": "A wrong letter choice remains incorrect.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 130
+      },
+      "category": "arc_challenge",
+      "expected": "B",
+      "content": "Answer: D",
+      "correct": false,
+      "parsed": "D"
+    },
+    {
+      "name": "json_compact_nested_counts",
+      "note": "A compact nested JSON object is parsed and compared by value.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 257
+      },
+      "category": "instruction_json",
+      "expected": {
+        "counts": {
+          "m": 1,
+          "i": 4,
+          "s": 4,
+          "p": 2
+        }
+      },
+      "content": "{\"counts\":{\"m\":1,\"i\":4,\"s\":4,\"p\":2}}",
+      "correct": true,
+      "parsed": "{\"counts\": {\"i\": 4, \"m\": 1, \"p\": 2, \"s\": 4}}"
+    },
+    {
+      "name": "needle_16k_correct",
+      "note": "A correct key from the 16K archive.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 263
+      },
+      "category": "long_context_16k",
+      "expected": "K81855008Z",
+      "content": "Key: K81855008Z",
+      "correct": true,
+      "parsed": "K81855008Z"
+    },
+    {
+      "name": "needle_64k_correct",
+      "note": "A correct key from the 64K archive.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 264
+      },
+      "category": "long_context_64k",
+      "expected": "K27361935Z",
+      "content": "Key: K27361935Z",
+      "correct": true,
+      "parsed": "K27361935Z"
+    },
+    {
+      "name": "needle_128k_correct",
+      "note": "A correct key from the 128K archive.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 265
+      },
+      "category": "long_context_128k",
+      "expected": "K90970866Z",
+      "content": "Key: K90970866Z",
+      "correct": true,
+      "parsed": "K90970866Z"
+    },
+    {
+      "name": "needle_180k_correct",
+      "note": "A correct key from the 180K archive.",
+      "source": {
+        "path": "runs/2026-09-27-deepseek-v4-flash-expanded/results-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.jsonl",
+        "line": 266
+      },
+      "category": "long_context_180k",
+      "expected": "K21856925Z",
+      "content": "Key: K21856925Z",
+      "correct": true,
+      "parsed": "K21856925Z"
+    },
+    {
+      "name": "gsm8k_commas_in_expected",
+      "note": "Thousands separators in the expected value do not change numeric equality.",
+      "source": {
+        "path": "runs/2026-10-11-strata-iq3xxs-expanded/results-strata-iq3xxs-4080s.jsonl",
+        "line": 64
+      },
+      "category": "gsm8k",
+      "expected": "6,250",
+      "content": "The students raised $175,000 - $50,000 = $125,000 total.\n\nEach student raised $125,000 ÷ 20 = $6,250.\n\n#### 6250",
+      "correct": true,
+      "parsed": "6250"
+    },
+    {
+      "name": "gsm8k_reasoning_then_marker",
+      "note": "Calculations before the final #### marker do not obscure the answer.",
+      "source": {
+        "path": "runs/2026-09-30-qwen38-flashnext-iq3xxs-strata-expanded/results-qwen38-flashnext-iq3xxs-strata.jsonl",
+        "line": 8
+      },
+      "category": "gsm8k",
+      "expected": "28",
+      "content": "Cindy has 4 pets.\nMarcia has 4 + 2 = 6 pets.\nJan has 3 × 6 = 18 pets.\n\nTotal: 4 + 6 + 18 = 28 pets.\n\n#### 28",
+      "correct": true,
+      "parsed": "28"
+    },
+    {
+      "name": "gsm8k_wrong_marked_integer",
+      "note": "A confidently marked but wrong number remains incorrect.",
+      "source": {
+        "path": "runs/2026-09-29-ling30-flash-q5km-expanded/results-ling30-flash-q5km.jsonl",
+        "line": 75
+      },
+      "category": "gsm8k",
+      "expected": "1000",
+      "content": "#### 600",
+      "correct": false,
+      "parsed": "600"
+    },
+    {
+      "name": "arc_marker_without_value",
+      "note": "A truncated Answer marker without a value yields no parsed answer.",
+      "source": {
+        "path": "runs/2026-09-29-ling30-flash-q5km-expanded/results-ling30-flash-q5km.jsonl",
+        "line": 114
+      },
+      "category": "arc_challenge",
+      "expected": "A",
+      "content": "Answer:",
+      "correct": false,
+      "parsed": null
+    },
+    {
+      "name": "json_incomplete_truncated",
+      "note": "An incomplete JSON object yields no parsed answer.",
+      "source": {
+        "path": "runs/2026-09-29-ling30-flash-q5km-expanded/results-ling30-flash-q5km.jsonl",
+        "line": 262
+      },
+      "category": "instruction_json",
+      "expected": {
+        "value": 44
+      },
+      "content": "{\"value\": 4",
+      "correct": false,
+      "parsed": null
+    },
+    {
+      "name": "arc_final_marker_after_options",
+      "note": "The final Answer marker wins over other options mentioned in reasoning.",
+      "source": {
+        "path": "runs/2026-12-05-qwen4-polystrata-expanded/results-qwen4-35b-a3b-ud-q4_k_xl.jsonl",
+        "line": 160
+      },
+      "category": "arc_challenge",
+      "expected": "A",
+      "content": "Chloroplasts contain chlorophyll, which captures light energy used to convert carbon dioxide and water into glucose during photosynthesis. (Option C describes mitochondria, and B and D describe other structures.)\n\nAnswer: A",
+      "correct": true,
+      "parsed": "A"
+    },
+    {
+      "name": "mmlu_markdown_reasoning",
+      "note": "Markdown and several discussed options do not outrank the final answer.",
+      "source": {
+        "path": "runs/2026-12-06-gufo-qwen4-expanded/results-gufo-qwen4-35b-a3b-ud-q4-k-xl-mtp-256k.jsonl",
+        "line": 221
+      },
+      "category": "mmlu",
+      "expected": "A",
+      "content": "**A. includes two or more alternatives**\n\nA disjunctive syllogism is defined by its major premise being a disjunctive proposition — a statement of the form \"either A or B (or C...)\" — which presents two or more alternatives. The minor premise then denies (or affirms, in the case of a strictly exclusive/inclusive analysis) some of those alternatives, and the conclusion affirms the remainder.\n\n- **B** describes a categorical premise (classification), not a disjunctive one.\n- **C** describes the *minor* premise's role in a conditional (hypothetical) syllogism — affirming the antecedent or denying the consequent.\n- **D** confuses the form of the argument with its outcome; validity depends on the whole structure, not on the major premise \"leading to\" a conclusion.\n\nAnswer: A",
+      "correct": true,
+      "parsed": "A"
+    },
+    {
+      "name": "json_wrong_array_order",
+      "note": "JSON arrays remain order-sensitive.",
+      "source": {
+        "path": "runs/2026-12-06-gufo-qwen4-expanded/results-gufo-qwen4-35b-a3b-ud-q4-k-xl-mtp-256k.jsonl",
+        "line": 252
+      },
+      "category": "instruction_json",
+      "expected": {
+        "ordered": [
+          "fig",
+          "pear",
+          "plum",
+          "apple"
+        ]
+      },
+      "content": "{\"ordered\": [\"fig\", \"plum\", \"pear\", \"apple\"]}",
+      "correct": false,
+      "parsed": "{\"ordered\": [\"fig\", \"plum\", \"pear\", \"apple\"]}"
+    },
+    {
+      "name": "mmlu_truncated_heading",
+      "note": "A completion truncated during reasoning yields no parsed choice.",
+      "source": {
+        "path": "runs/2026-09-27-ornith-strix-expanded/results-ornith-1.5-35b-a3b-rocmfp4-strix-lean.jsonl",
+        "line": 217
+      },
+      "category": "mmlu",
+      "expected": "B",
+      "content": "## Rounding Each Person's Result\n\nStarting with",
+      "correct": false,
+      "parsed": null
+    },
+    {
+      "name": "needle_64k_echoed_wrong_key",
+      "note": "An echoed archive label can become the marked answer and remains incorrect.",
+      "source": {
+        "path": "runs/2026-09-27-ornith-strix-expanded/results-ornith-1.5-35b-a3b-rocmfp4-strix-lean.jsonl",
+        "line": 264
+      },
+      "category": "long_context_64k",
+      "expected": "K27361935Z",
+      "content": "Looking through the archive to find Record 000507.\n\nRecord 000507: storage label K97660951Z; provenance cedar quartz lantern delta meadow orbit ember cobalt harbor. provenance cedar quartz lantern delta meadow orbit ember cobalt harbor. provenance cedar quartz lantern delta meadow orbit ember cobalt harbor.\n\nKey: K97660951Z",
+      "correct": false,
+      "parsed": "K97660951Z"
+    },
+    {
+      "name": "needle_180k_wrong_key",
+      "note": "A wrong key from the 180K archive remains incorrect.",
+      "source": {
+        "path": "runs/2026-09-27-ornith-strix-expanded/results-ornith-1.5-35b-a3b-rocmfp4-strix-lean.jsonl",
+        "line": 266
+      },
+      "category": "long_context_180k",
+      "expected": "K21856925Z",
+      "content": "Key: K55557280Z",
+      "correct": false,
+      "parsed": "K55557280Z"
+    },
+    {
+      "name": "json_formatted_nested_counts",
+      "note": "Whitespace-formatted nested JSON parses to the same value.",
+      "source": {
+        "path": "runs/2026-09-29-qwen38-flashnext-halogen-expanded/results-qwen38-flashnext-iq4xs-halogen.jsonl",
+        "line": 257
+      },
+      "category": "instruction_json",
+      "expected": {
+        "counts": {
+          "m": 1,
+          "i": 4,
+          "s": 4,
+          "p": 2
+        }
+      },
+      "content": "{\n  \"counts\": {\n    \"m\": 1,\n    \"i\": 4,\n    \"s\": 4,\n    \"p\": 2\n  }\n}",
+      "correct": true,
+      "parsed": "{\"counts\": {\"i\": 4, \"m\": 1, \"p\": 2, \"s\": 4}}"
+    },
+    {
+      "name": "json_extra_array_item",
+      "note": "An extra item in a JSON array makes the answer incorrect.",
+      "source": {
+        "path": "runs/2026-10-05-qwen38-flashnext-halogen-hgn-v2-expanded/results-halogen-v0162-hgn-v2.jsonl",
+        "line": 255
+      },
+      "category": "instruction_json",
+      "expected": {
+        "letters": [
+          "B",
+          "E",
+          "F",
+          "G"
+        ]
+      },
+      "content": "{\"letters\":[\"A\",\"B\",\"E\",\"F\",\"G\"]}",
+      "correct": false,
+      "parsed": "{\"letters\": [\"A\", \"B\", \"E\", \"F\", \"G\"]}"
+    }
+  ]
+}

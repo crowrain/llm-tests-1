@@ -102,6 +102,44 @@ class ExtractionTests(unittest.TestCase):
         self.assertFalse(qc.numbers_equal("5", "6"))
 
 
+class GoldenResponseTests(unittest.TestCase):
+    """Real archived responses pin extraction behavior and its recorded verdicts."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(__file__).resolve().parents[1]
+        fixture = json.loads((cls.root / "tests/golden_responses.json").read_text(encoding="utf-8"))
+        cls.fixture = fixture
+        cls.cases = fixture["cases"]
+
+    def test_real_responses_reproduce_verdicts(self):
+        for case in self.cases:
+            with self.subTest(case=case["name"]):
+                scored_case = {"category": case["category"], "expected": case["expected"]}
+                self.assertEqual(qc.score(scored_case, case["content"]), (case["correct"], case["parsed"]))
+
+    def test_cases_match_their_archived_sources(self):
+        for case in self.cases:
+            with self.subTest(case=case["name"]):
+                source = case["source"]
+                lines = (self.root / source["path"]).read_text(encoding="utf-8").splitlines()
+                record = json.loads(lines[source["line"] - 1])
+                for field in ("category", "expected", "content", "correct", "parsed"):
+                    self.assertEqual(case[field], record[field], field)
+
+    def test_corpus_structure_and_category_coverage(self):
+        self.assertEqual(self.fixture["version"], 1)
+        self.assertGreaterEqual(len(self.cases), 23)
+        names = [case["name"] for case in self.cases]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertTrue({"gsm8k", "arc_challenge", "mmlu", "instruction_json"} <= {
+            case["category"] for case in self.cases
+        })
+        self.assertTrue({f"long_context_{length}" for length in ("16k", "64k", "128k", "180k")} <= {
+            case["category"] for case in self.cases
+        })
+
+
 class SummaryTests(unittest.TestCase):
     """A failed request is counted apart, not as a wrong or empty answer."""
 
