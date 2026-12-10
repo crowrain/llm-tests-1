@@ -8,6 +8,14 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Golden extraction regressions
+
+- Added a versioned corpus of 23 manually verified real responses from archived runs,
+  covering correct and incorrect verdicts, truncation, nested JSON and every scored
+  category including all four long-context lengths. Regression tests replay the responses
+  through the current extractor and verify every fixture against its original results
+  line, preventing silent drift between the corpus and its archived evidence (`25df8fc`).
+
 ### Repeated determinism checks
 
 - `--repeat N` runs complete case rounds in single, concurrent and interleaved modes;
