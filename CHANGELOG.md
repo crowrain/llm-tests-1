@@ -8,6 +8,17 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Deterministic extraction fuzzing
+
+- Seven stdlib-only property-style tests now generate 4,600 seeded Markdown/Unicode wrappers,
+  decoy objects, reasoning prefixes and arbitrary malformed strings per run. They assert verdict
+  invariance and crash-freedom across choice, GSM8K, JSON and single/multi-needle extraction, and
+  report the seed and iteration for every failure (`d2abdd4`).
+- The new fuzzer found and pinned a GSM8K extraction bug: `#### __42__` was rejected because the
+  numeric fallback treated underscore emphasis as an identifier. Underscore wrappers are now
+  consumed outside the parsed number, while values such as `variable_42` remain excluded. The
+  complete offline suite is now 274 tests (`d2abdd4`).
+
 ### Automatic truncation retry
 
 - `--retry-truncated` re-requests a valid `finish_reason="length"` completion once from scratch
