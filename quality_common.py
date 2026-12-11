@@ -211,6 +211,8 @@ ANSWER_CHOICE = re.compile(
 # The colon is required on purpose: archive records read "storage label K...;" with no colon,
 # so it is what separates the model's own answer line from a record it merely echoed back.
 NEEDLE_KEY = re.compile(rf"(?:key|label)\s*:\s*{EMPHASIS}(K\d{{8}}Z)", re.I)
+ANY_NEEDLE_KEY = re.compile(r"K\d{8}Z", re.I)
+MULTI_NEEDLE_MARKER = re.compile(r"(?:keys|labels)\s*:", re.I)
 # Tried in order: the requested `#### n` marker, then an explicitly stated answer, then any
 # trailing number. Each fallback is looser, so a marked answer always beats a stray digit.
 GSM_PATTERNS = (
@@ -444,7 +446,15 @@ def score(case: dict[str, Any], content: str, tool_calls: Any = None) -> tuple[b
         matches = ANSWER_CHOICE.findall(content)
         actual = matches[-1].upper() if matches else ""
         return actual == str(case["expected"]).strip().upper(), actual or None
-    if category.startswith("long_context_"):
+    if category.startswith("long_context_multi_"):
+        markers = list(MULTI_NEEDLE_MARKER.finditer(content))
+        actual = (
+            [value.upper() for value in ANY_NEEDLE_KEY.findall(content[markers[-1].end() :])]
+            if markers else []
+        )
+        parsed = json.dumps(actual, ensure_ascii=False) if markers else None
+        return actual == case["expected"], parsed
+    if category.startswith("long_context_") and not category.startswith("long_context_aggregate_"):
         matches = NEEDLE_KEY.findall(content)
         actual = matches[-1].upper() if matches else ""
         return actual == case["expected"], actual or None
