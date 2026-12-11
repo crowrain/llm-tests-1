@@ -300,6 +300,11 @@ class ExtractionTests(unittest.TestCase):
         self.assertTrue(qc.numbers_equal("1/2", "0.5"))
         self.assertFalse(qc.numbers_equal("5", "6"))
 
+    def test_gsm_underscore_emphasis_does_not_expose_identifier_digits(self):
+        case = {"category": "gsm8k", "expected": "42"}
+        self.assertEqual(qc.score(case, "#### __42__"), (True, "42"))
+        self.assertEqual(qc.score(case, "The value is stored in variable_42"), (False, None))
+
 
 class GoldenResponseTests(unittest.TestCase):
     """Real archived responses pin extraction behavior and its recorded verdicts."""

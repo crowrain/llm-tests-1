@@ -305,12 +305,13 @@ the text is scanned for brace-balanced candidates, respecting string literals an
 escapes, and the last one wins.
 
 **Markdown wrapped around the value.** A model that was told to end with `Answer: X`
-often writes `Answer: **A**`, `` Key: `K...` `` or `The answer is **42**.` — the marker
-is there, but the value sits behind emphasis. Every marker-based pattern therefore
-tolerates `*`, `_`, backticks and quotes on either side of the value. For the needle
-cases the colon itself stays mandatory: archive records read `storage label K...;`
-without one, so the colon is what tells the model's own answer line apart from a record
-it merely echoed back.
+often writes `Answer: **A**`, `` Key: `K...` ``, `The answer is **42**.` or `#### __42__` —
+the marker is there, but the value sits behind emphasis. Every marker-based pattern therefore
+tolerates `*`, `_`, backticks and quotes on either side of the value. GSM8K's trailing-number
+fallback consumes underscore emphasis without exposing digits inside identifiers such as
+`variable_42`. For the needle cases the colon itself stays mandatory: archive records read
+`storage label K...;` without one, so the colon is what tells the model's own answer line apart
+from a record it merely echoed back.
 
 **Formatting that is not a real difference.** Numbers compare by value, so `6.00`
 matches `6` and `1/2` matches `0.5`. Multiple-choice accepts both letter and digit
@@ -441,16 +442,20 @@ so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, truncation retry, repeats, concurrency, interleave) helpers
-are covered by 266 stdlib-only regression tests (no endpoint and no network needed — the request
+are covered by 274 stdlib-only regression tests (no endpoint and no network needed — the request
 layer and dataset fetches are mocked, including the markdown, degenerate-response and
-fixture-header regressions above). Truncation-retry tests cover exact length detection, one
-doubled-budget re-request, initial-response retention, second-attempt errors, concurrent and
-interleaved wiring, resume mode guards and A/B compatibility. Capability tests cover paired
-fixture generation, schema and tool payloads, strict argument types, malformed responses and
-null-content tool calls. Benchmark tests cover complete fixture sizes, hidden-test separation,
-successful and failing code, timeouts, balanced boxed extraction and math equivalence.
-Context tests cover all four task types and lengths, unique and near-label distractors,
-ordered multi-needle extraction, aggregate consistency and fixture reproducibility.
+fixture-header regressions above). Seven property-style tests generate 4,600 deterministic
+fuzzed inputs per run: seeded Markdown/Unicode wrappers, decoy JSON, whitespace variants,
+reasoning prefixes and arbitrary malformed text. They check verdict invariance and crash-freedom
+for choice, GSM8K, JSON and single/multi-needle extraction; every failure reports its seed and
+iteration. Truncation-retry tests cover exact length detection, one doubled-budget re-request,
+initial-response retention, second-attempt errors, concurrent and interleaved wiring, resume
+mode guards and A/B compatibility. Capability tests cover paired fixture generation, schema and
+tool payloads, strict argument types, malformed responses and null-content tool calls. Benchmark
+tests cover complete fixture sizes, hidden-test separation, successful and failing code, timeouts,
+balanced boxed extraction and math equivalence. Context tests cover all four task types and
+lengths, unique and near-label distractors, ordered multi-needle extraction, aggregate consistency
+and fixture reproducibility.
 `tests/golden_responses.json` pins 23 manually verified responses
 from the archived runs, including correct and incorrect verdicts, truncated completions,
 nested JSON and all four long-context lengths. The tests replay every response through

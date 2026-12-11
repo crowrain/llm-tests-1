@@ -221,7 +221,9 @@ GSM_PATTERNS = (
     # The lookahead forces at least one digit into the match. Without it the character class
     # also matches a punctuation-only token — the "." closing "**42**." — which, being the
     # last match, won and discarded the real number, scoring a right answer as no answer.
-    re.compile(r"(?<![\w.])[-+]?(?=[$,.]*\d)[$\d,.]+(?:/\d+)?(?![\w.])"),
+    # Underscore wrappers are consumed outside the capture so "__42__" is Markdown emphasis,
+    # while "variable_42" remains an identifier rather than a trailing numeric answer.
+    re.compile(r"(?<![\w.])_*([-+]?(?=[$,.]*\d)[$\d,.]+(?:/\d+)?)_*(?![\w.])"),
 )
 
 
