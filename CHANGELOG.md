@@ -8,6 +8,18 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Automatic truncation retry
+
+- `--retry-truncated` re-requests a valid `finish_reason="length"` completion once from scratch
+  with twice its token budget. The final response is scored in one logical case record, while
+  the initial response and both budgets remain available for audit. The mode works in single,
+  concurrent and interleaved runs, is off by default, and cannot be changed partway through a
+  resumed run (`5a3e9ad`).
+- Summaries and A/B reports expose retry, completed-recovery and retry-error counts; timing
+  distributions include both real completions. Compatibility metadata rejects comparisons
+  between different retry policies. Twelve offline regressions cover retry limits, failures,
+  record retention, concurrency, interleaving, CLI, resume and comparison behavior (`5a3e9ad`).
+
 ### Mini-RULER long-context profile
 
 - Added a separate deterministic 16-case context profile spanning 16K, 64K, 128K and

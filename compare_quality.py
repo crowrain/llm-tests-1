@@ -86,8 +86,9 @@ def compatibility_issues(s_a: dict[str, Any], s_b: dict[str, Any]) -> list[str]:
     ):
         value_a, value_b = identity_a.get(key), identity_b.get(key)
         if key == "request_options" and isinstance(value_a, dict) and isinstance(value_b, dict):
-            # Summaries written before --repeat existed implicitly used one attempt.
-            value_a, value_b = {"repeat": 1, **value_a}, {"repeat": 1, **value_b}
+            # Older summaries implicitly used one repeat and no automatic truncation retry.
+            defaults = {"repeat": 1, "retry_truncated": False}
+            value_a, value_b = {**defaults, **value_a}, {**defaults, **value_b}
         if value_a != value_b:
             issues.append(f"{description} differs ({value_a!r} != {value_b!r})")
     return issues
@@ -312,6 +313,14 @@ def render(
     lines.append(row("truncated", _count(trunc_a), _count(trunc_b), _signed(trunc_a, trunc_b)))
     err_a, err_b = s_a.get("errors"), s_b.get("errors")
     lines.append(row("errors", _count(err_a), _count(err_b), _signed(err_a, err_b)))
+    if s_a.get("truncation_retries") or s_b.get("truncation_retries"):
+        for label, key in (
+            ("budget retries", "truncation_retries"),
+            ("retry completed", "truncation_retry_completed"),
+            ("retry errors", "truncation_retry_errors"),
+        ):
+            value_a, value_b = s_a.get(key), s_b.get(key)
+            lines.append(row(label, _count(value_a), _count(value_b), _signed(value_a, value_b)))
     if s_a.get("repeat") or s_b.get("repeat"):
         repeat_a = (s_a.get("repeat") or {}).get("agreement")
         repeat_b = (s_b.get("repeat") or {}).get("agreement")
@@ -404,6 +413,9 @@ def as_json(
                 "correct",
                 "total",
                 "truncated",
+                "truncation_retries",
+                "truncation_retry_completed",
+                "truncation_retry_errors",
                 "errors",
                 "answer_empty",
                 "repeat",
