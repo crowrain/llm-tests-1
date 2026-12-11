@@ -8,6 +8,18 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Mini-RULER long-context profile
+
+- Added a separate deterministic 16-case context profile spanning 16K, 64K, 128K and
+  approximately 250K tokens. Four task types cover single-needle retrieval, ordered
+  multi-needle retrieval, four near-label decoys around a primary target, and whole-archive
+  aggregation with exact `sum`/`count` JSON. The historical 266-case expanded profile and
+  its needle fixtures remain unchanged (`6c9f90f`).
+- Multi-needle scoring uses only the final `Keys:` marker and rejects missing, extra,
+  duplicated or reordered labels. Seventeen offline regressions cover all types and lengths,
+  archive-label uniqueness, decoy similarity, aggregate consistency, reproducibility and a
+  full 7.37 MB fixture roundtrip (`6c9f90f`).
+
 ### Coding and MATH-500 benchmarks
 
 - Added a separate 1,164-case benchmark profile with the complete HumanEval (164),

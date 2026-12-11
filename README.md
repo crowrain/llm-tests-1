@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/crowrain/llm-tests-1/actions/workflows/tests.yml/badge.svg)](https://github.com/crowrain/llm-tests-1/actions/workflows/tests.yml)
 
-Four reproducible A/B quality harnesses for OpenAI-compatible inference endpoints
+Five reproducible A/B quality harnesses for OpenAI-compatible inference endpoints
 (llama.cpp / llama-swap, vLLM, NInfer, or anything else that serves
 `/v1/chat/completions`).
 
@@ -15,28 +15,31 @@ See the [benchmark results](RESULTS.md) for tested models, hardware, accuracy an
 
 ## Harness profiles
 
-| | `test_quality_express_1.py` | `test_quality_expanded_1.py` | `test_quality_capabilities_1.py` | `test_quality_benchmarks_1.py` |
-|---|---|---|---|---|
-| Scored cases | 72 | 266 | 36 | 1,164 |
-| GSM8K | 30 | 100 | — | — |
-| ARC-Challenge | 30 | 100 | — | — |
-| MMLU | — | 50 (5 subjects × 10) | — | — |
-| JSON instruction following | 12 | 12 | 12 free + 12 JSON Schema | — |
-| Tool calling | — | — | 12 | — |
-| HumanEval / MBPP | — | — | — | 164 / 500 |
-| MATH-500 | — | — | — | 500 |
-| Needle-in-a-haystack | — | 4 (16k / 64k / 128k / 180k) | — | — |
-| Completion tokens per case | 4,096 | 4,096 | 4,096 | 8,192 |
-| Timeout per request | 900 s | 1800 s | 900 s | 1200 s |
-| Retry delay / attempts | 4 s / 3 | 5 s / 3 | 4 s / 3 | 5 s / 3 |
-| Survives a failed request | no | yes | yes | yes |
+| | `test_quality_express_1.py` | `test_quality_expanded_1.py` | `test_quality_capabilities_1.py` | `test_quality_benchmarks_1.py` | `test_quality_context_1.py` |
+|---|---|---|---|---|---|
+| Scored cases | 72 | 266 | 36 | 1,164 | 16 |
+| GSM8K | 30 | 100 | — | — | — |
+| ARC-Challenge | 30 | 100 | — | — | — |
+| MMLU | — | 50 (5 subjects × 10) | — | — | — |
+| JSON instruction following | 12 | 12 | 12 free + 12 JSON Schema | — | — |
+| Tool calling | — | — | 12 | — | — |
+| HumanEval / MBPP | — | — | — | 164 / 500 | — |
+| MATH-500 | — | — | — | 500 | — |
+| Needle-in-a-haystack | — | 4 (16k / 64k / 128k / 180k) | — | — | — |
+| Mini-RULER task types × 4 lengths | — | — | — | — | 4 × 4 |
+| Completion tokens per case | 4,096 | 4,096 | 4,096 | 8,192 | 4,096 |
+| Timeout per request | 900 s | 1800 s | 900 s | 1200 s | 1800 s |
+| Retry delay / attempts | 4 s / 3 | 5 s / 3 | 4 s / 3 | 5 s / 3 | 5 s / 3 |
+| Survives a failed request | no | yes | yes | yes | yes |
 
 Use **express** for a quick read between two candidates, **expanded** when the
 answer matters: it adds knowledge (MMLU) and long context, and it records an
 error instead of aborting the run. Use **capabilities** to compare the same twelve
 JSON tasks with and without a strict schema and to test automatic tool selection.
 Use **benchmarks** for the complete standard HumanEval, MBPP and MATH-500 test splits,
-with execution-based coding scores. These are separate profiles so the established
+with execution-based coding scores. Use **context** for a deterministic mini-RULER:
+single/multi-needle, near-label distractors and whole-archive aggregation at four
+lengths up to approximately 250K tokens. These are separate profiles so the established
 72/266-case suites and their historical results stay unchanged. Unsupported schema
 or tool requests are recorded as errors.
 
@@ -46,14 +49,15 @@ so the profiles cannot drift apart. Asked the same question, express and expande
 produce the same prompt, which a test asserts; the capability profile uses those
 same JSON prompts for its paired free/schema comparison.
 
-After the scored cases, the harness runs separate prefill probes for the lengths present
-in the selected fixtures. Express and capabilities each add six short requests; a full
-expanded run adds 30 requests across `<512`, `16K`, `64K`, `128K`, and `180K/262K`.
-Each length has three distinct prompts, each sent twice in succession. The second request
-is a cache candidate; the report calls it cached only when returned token counters confirm
-at least 50% reuse. The current expanded fixture supplies the 180K case for the final bucket.
+After the scored cases, express and expanded run separate prefill probes for the lengths
+present in the selected fixtures. Express adds six short requests; a full expanded run
+adds 30 requests across `<512`, `16K`, `64K`, `128K`, and `180K/262K`. Each length has
+three distinct prompts, each sent twice in succession. The second request is a cache
+candidate; the report calls it cached only when returned token counters confirm at least
+50% reuse. The current expanded fixture supplies the 180K case for the final bucket.
 Probes always run one at a time, even with `--concurrency N` for the scored cases.
-These extra requests can substantially extend a long-context run.
+Capabilities, benchmarks and context add no prefill probes. These extra requests can
+substantially extend a long-context run.
 
 ## Requirements
 
@@ -102,6 +106,10 @@ python3 test_quality_capabilities_1.py --model my-model-a \
 python3 test_quality_benchmarks_1.py --model my-model-a \
   --output-dir runs/benchmarks-a --categories humaneval,mbpp
 
+# mini-RULER at 16K / 64K / 128K / ~250K; select any task type or length
+python3 test_quality_context_1.py --model my-model-a \
+  --output-dir runs/context-a --categories long_context_multi,long_context_aggregate
+
 # strict A/B interleave: both models answer every case, one request at a time
 python3 test_quality_express_1.py --model my-model-a,my-model-b \
   --base-url http://127.0.0.1:8080,http://127.0.0.1:8081 --output-dir runs/2026-09-27
@@ -116,7 +124,7 @@ OPENAI_API_KEY=sk-... python3 test_quality_express_1.py \
   --model my-model-a --output-dir runs/2026-09-27 --base-url https://endpoint.example
 ```
 
-All four entry points take the same flags. Flag reference:
+All five entry points take the same flags. Flag reference:
 
 | Flag | Meaning |
 |---|---|
@@ -158,11 +166,12 @@ Empty positions are preserved, so a mixed public/authenticated pair can use
 
 Every request is sent with `temperature=0`, `top_p=1`, `seed=20260926` and
 `reasoning_effort="medium"` (the last two unless disabled above); per-case
-`max_completion_tokens` come from the fixture. Express, expanded and capability fixtures
-use 4096 per case; the harder coding/math profile uses 8192. Existing `fixtures.json`
-files retain their original limits until rebuilt in a new output directory. Prefill probes keep a one-token limit independently. Requests reuse
-a keep-alive TCP connection per endpoint, so a run pays the handshake once, not once per
-case; a dead or closed connection is dropped and reconnected on retry.
+`max_completion_tokens` come from the fixture. Express, expanded, capability and context
+fixtures use 4096 per case; the harder coding/math profile uses 8192. Existing `fixtures.json`
+files retain their original limits until rebuilt in a new output directory. Prefill probes
+keep a one-token limit independently. Requests reuse a keep-alive TCP connection per endpoint,
+so a run pays the handshake once, not once per case; a dead or closed connection is dropped
+and reconnected on retry.
 
 ### Output
 
@@ -368,37 +377,53 @@ about the model.
 A response that carries no usable choice (`"choices": []`, or a null entry) counts as
 a failed request too, not as an empty answer: there is no completion in it to score.
 
-In the expanded, capability and benchmark profiles a request that still fails after
-retries is recorded with `error` instead of aborting the run, and the summary counts it
-apart: `errors`, plus `accuracy_excluding_errors`, with error records excluded
+In the expanded, capability, benchmark and context profiles a request that still fails
+after retries is recorded with `error` instead of aborting the run, and the summary counts
+it apart: `errors`, plus `accuracy_excluding_errors`, with error records excluded
 from `answer_empty`, `wrong_and_truncated` and `wrong_and_complete`. A request
 failure is an infrastructure event, not a data point about the model.
 
 ## Notes on the long-context cases
 
-The needle archives are generated locally and deterministically — no dataset
-fetch. Each record carries an opaque label `K########Z`, and the question asks for
-the label of one record roughly 19 % / 51 % / 73 % / 87 % of the way in.
+Both long-context profiles generate archives locally and deterministically — no dataset
+fetch. Each record carries an opaque label `K########Z`. The classic expanded cases ask for
+one label roughly 19 % / 51 % / 73 % / 87 % of the way through their archives.
 
 Labels are a SHA-256 of `salt:char_budget:index`, **not** an arithmetic sequence.
 That matters: with a linear generator a capable model reads two neighbouring
 records, infers the step and computes the answer instead of retrieving it, which
-measures arithmetic rather than retrieval. Labels are also forced unique, so
-exactly one record answers the question.
+measures arithmetic rather than retrieval. Labels are also forced unique.
 
-Changing `NEEDLE_SALT` reissues every archive. Existing `fixtures.json` files keep
-their own labels, so old runs stay comparable.
+The separate context profile adds four task types at 16K / 64K / 128K / approximately
+250K tokens (64K / 256K / 512K / 1M characters before task-specific fields):
+
+- **Single needle:** find the unique `needle=single` record and return one exact label.
+- **Multi-needle:** find three to five `needle=multi` records and return every label in
+  record order. The scorer uses only the final `Keys:` answer; missing, extra, duplicated
+  or reordered labels fail.
+- **Distractors:** one `target=PRIMARY` is surrounded by four `target=DECOY` records whose
+  labels retain the correct label's first five digits. Only the PRIMARY label passes.
+- **Aggregation:** find all five `aggregate value=<integer>` fields across the archive and
+  return exactly `{"sum": ..., "count": 5}`. A single retrieved value or an incomplete
+  JSON object does not pass.
+
+Length names are approximate prompt sizes, not tokenizer-specific token guarantees. The
+archives use a different salt from the classic expanded needles. Changing either module's
+`NEEDLE_SALT` reissues its archives; existing `fixtures.json` files keep their own labels,
+so old runs stay comparable.
 
 ## Tests
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, repeats, concurrency, interleave) helpers are covered by
-237 stdlib-only regression tests (no endpoint and no network needed — the request
+254 stdlib-only regression tests (no endpoint and no network needed — the request
 layer and dataset fetches are mocked, including the markdown, degenerate-response and
 fixture-header regressions above). Capability tests cover paired fixture generation,
 schema and tool payloads, strict argument types, malformed responses and null-content
 tool calls. Benchmark tests cover complete fixture sizes, hidden-test separation,
 successful and failing code, timeouts, balanced boxed extraction and math equivalence.
+Context tests cover all four task types and lengths, unique and near-label distractors,
+ordered multi-needle extraction, aggregate consistency and fixture reproducibility.
 `tests/golden_responses.json` pins 23 manually verified responses
 from the archived runs, including correct and incorrect verdicts, truncated completions,
 nested JSON and all four long-context lengths. The tests replay every response through
