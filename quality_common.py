@@ -591,7 +591,17 @@ def model_filename(model: str) -> str:
 def timing_values(records: list[dict[str, Any]], key: str) -> list[float]:
     # A get() default only covers a *missing* key: a server (or an older results file being
     # resumed) may carry "timings" as an explicit null, which the default would let through.
-    values = [r["timings"].get(key) for r in records if isinstance(r.get("timings"), dict)]
+    # When a truncation was retried, include both real completions in speed distributions;
+    # reporting only the successful second response would hide the cost of the first one.
+    values = []
+    for record in records:
+        attempts = [record]
+        retry = record.get("truncation_retry")
+        if isinstance(retry, dict) and isinstance(retry.get("initial"), dict):
+            attempts.append(retry["initial"])
+        values.extend(
+            attempt["timings"].get(key) for attempt in attempts if isinstance(attempt.get("timings"), dict)
+        )
     return [value for value in values if isinstance(value, (int, float)) and value > 0]
 
 
@@ -612,6 +622,17 @@ def percentile_timing(records: list[dict[str, Any]], key: str, q: float) -> floa
     low = int(position)
     high = min(low + 1, len(values) - 1)
     return values[low] + (values[high] - values[low]) * (position - low)
+
+
+def _truncation_retry_stats(records: list[dict[str, Any]]) -> dict[str, int]:
+    retried = [record for record in records if isinstance(record.get("truncation_retry"), dict)]
+    return {
+        "truncation_retries": len(retried),
+        "truncation_retry_completed": sum(
+            not record.get("error") and not record.get("truncated") for record in retried
+        ),
+        "truncation_retry_errors": sum(bool(record.get("error")) for record in retried),
+    }
 
 
 def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
@@ -637,6 +658,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
                 sum(r["correct"] for r in clean_rows) / len(clean_rows) if clean_rows else None
             ),
             "truncated": sum(1 for r in rows if r.get("truncated")),
+            **_truncation_retry_stats(rows),
             "median_decode_tps": median_timing(rows, "predicted_per_second"),
             "median_elapsed_seconds": statistics.median(elapsed) if elapsed else None,
         }
@@ -648,6 +670,7 @@ def summarize(records: list[dict[str, Any]]) -> dict[str, Any]:
     result["scored"] = len(clean)
     result["accuracy_excluding_errors"] = sum(r["correct"] for r in clean) / len(clean) if clean else None
     result["truncated"] = sum(1 for r in records if r.get("truncated"))
+    result.update(_truncation_retry_stats(records))
     result["answer_empty"] = sum(1 for r in clean if r.get("answer_empty"))
     result["wrong_and_truncated"] = sum(1 for r in clean if r.get("truncated") and not r["correct"])
     result["wrong_and_complete"] = sum(1 for r in clean if not r.get("truncated") and not r["correct"])
@@ -728,6 +751,48 @@ def summarize_repeats(records: list[dict[str, Any]], repeat_count: int) -> dict[
 # --- Run loop ---------------------------------------------------------------------
 
 
+def _completion_fields(response: Any) -> dict[str, Any]:
+    """Validate a completion response and extract the fields retained in a result record."""
+    if not isinstance(response, dict):
+        raise RuntimeError(f"response is not a JSON object: {type(response).__name__}")
+    # A response carrying no usable choice holds no answer, so it is a failed request rather
+    # than an empty one. Reaching for [0] outside validation crashed even a tolerant run.
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        raise RuntimeError(f"response carried no usable choice: {json.dumps(response)[:300]}")
+    choice = choices[0]
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise RuntimeError(f"response choice carried no usable message: {json.dumps(choice)[:300]}")
+    raw_content = message.get("content")
+    if raw_content is not None and not isinstance(raw_content, str):
+        raise RuntimeError(f"response message content is not text or null: {type(raw_content).__name__}")
+    raw_tool_calls = message.get("tool_calls")
+    if raw_tool_calls is not None and not isinstance(raw_tool_calls, list):
+        raise RuntimeError(
+            f"response message tool_calls is not an array or null: {type(raw_tool_calls).__name__}"
+        )
+    return {
+        "content": raw_content or "",
+        "tool_calls": raw_tool_calls,
+        "reasoning_content": message.get("reasoning_content"),
+        "finish_reason": choice.get("finish_reason"),
+        "usage": response.get("usage"),
+        "timings": response.get("timings") or {},
+    }
+
+
+def _empty_completion_fields() -> dict[str, Any]:
+    return {
+        "content": "",
+        "tool_calls": None,
+        "reasoning_content": None,
+        "finish_reason": None,
+        "usage": None,
+        "timings": {},
+    }
+
+
 def _process_case(
     base_url: str,
     model: str,
@@ -739,85 +804,71 @@ def _process_case(
     send_seed: bool,
     send_reasoning_effort: bool,
     api_key: str | None = None,
+    retry_truncated: bool = False,
 ) -> dict[str, Any]:
-    """Request one case and score the answer. Pure worker: no file I/O, safe to run in
-    threads. Returns the record for the case."""
+    """Request one case and score the answer. Pure worker: no file I/O, safe to run in threads.
+
+    With ``retry_truncated``, a valid completion ending in ``finish_reason == "length"`` is
+    requested once more from scratch with twice the completion budget. Only the final response
+    is scored; the initial response and both budgets remain auditable under ``truncation_retry``.
+    """
     began = time.monotonic()
-    # Only these three need a default: the response fields below are assigned either way.
     correct = False
     parsed: Any = None
     error: str | None = None
-    try:
-        response = request(
-            base_url,
-            model,
-            case,
-            timeout=timeout,
-            retry_delay=retry_delay,
-            send_seed=send_seed,
-            send_reasoning_effort=send_reasoning_effort,
-            api_key=api_key,
-        )
-        if not isinstance(response, dict):
-            raise RuntimeError(f"response is not a JSON object: {type(response).__name__}")
-        # A response carrying no usable choice holds no answer, so it is a failed request
-        # rather than an empty one: raised here, inside the try, so the mode below decides
-        # (record it or abort). Reaching for [0] after the try crashed even a tolerant run.
-        choices = response.get("choices")
-        if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            raise RuntimeError(f"response carried no usable choice: {json.dumps(response)[:300]}")
-        choice = choices[0]
-        message = choice.get("message")
-        if not isinstance(message, dict):
-            raise RuntimeError(f"response choice carried no usable message: {json.dumps(choice)[:300]}")
-        raw_content = message.get("content")
-        if raw_content is not None and not isinstance(raw_content, str):
-            raise RuntimeError(
-                f"response message content is not text or null: {type(raw_content).__name__}"
+    budget = case["max_tokens"]
+    attempts: list[dict[str, Any]] = []
+    for attempt in range(2 if retry_truncated else 1):
+        attempt_began = time.monotonic()
+        request_case = case if attempt == 0 else {**case, "max_tokens": budget}
+        try:
+            response = request(
+                base_url,
+                model,
+                request_case,
+                timeout=timeout,
+                retry_delay=retry_delay,
+                send_seed=send_seed,
+                send_reasoning_effort=send_reasoning_effort,
+                api_key=api_key,
             )
-        raw_tool_calls = message.get("tool_calls")
-        if raw_tool_calls is not None and not isinstance(raw_tool_calls, list):
-            raise RuntimeError(
-                f"response message tool_calls is not an array or null: {type(raw_tool_calls).__name__}"
-            )
-    except Exception as exc:
-        if not tolerate_errors:
-            raise
-        error = repr(exc)
-        response = {}
-    # Either the try validated the completion shape, or it left `response` empty.
-    choice = response.get("choices", [{}])[0]
-    message = choice.get("message", {})
-    content = message.get("content") or ""
-    tool_calls = message.get("tool_calls")
-    reasoning_content = message.get("reasoning_content")
-    finish_reason = choice.get("finish_reason")
-    usage = response.get("usage")
-    timings = response.get("timings") or {}
+            fields = _completion_fields(response)
+        except Exception as exc:
+            if not tolerate_errors:
+                raise
+            error = repr(exc)
+            fields = _empty_completion_fields()
+        fields["max_completion_tokens"] = budget
+        fields["elapsed_seconds"] = time.monotonic() - attempt_began
+        attempts.append(fields)
+        if error is not None or fields["finish_reason"] != "length" or attempt == 1:
+            break
+        budget *= 2
+
+    final = attempts[-1]
     if error is None:
-        # A request failure must not be scored: there is no answer to misread.
-        correct, parsed = score(case, content, tool_calls)
+        # A request failure must not be scored: there is no final answer to misread.
+        correct, parsed = score(case, final["content"], final["tool_calls"])
     # A reasoning model can burn the whole budget before it states an answer; that is a
     # different failure from answering wrongly, so record it apart.
-    return {
+    record = {
         "id": case["id"],
         "category": case["category"],
         "subject": case.get("subject"),
         "expected": case["expected"],
         "parsed": parsed,
         "correct": correct,
-        "content": content,
-        "tool_calls": tool_calls,
-        "reasoning_content": reasoning_content,
-        "finish_reason": finish_reason,
-        "truncated": finish_reason == "length",
-        "answer_empty": not strip_reasoning(content).strip() and not tool_calls,
-        "usage": usage,
-        "timings": timings,
+        **final,
+        "truncated": final["finish_reason"] == "length",
+        "answer_empty": not strip_reasoning(final["content"]).strip() and not final["tool_calls"],
         "elapsed_seconds": time.monotonic() - began,
         "error": error,
         "approx_chars": case.get("approx_chars"),
+        "retry_truncated": retry_truncated,
     }
+    if len(attempts) == 2:
+        record["truncation_retry"] = {"initial": attempts[0]}
+    return record
 
 
 def _emit(
@@ -839,9 +890,14 @@ def _emit(
     output.write(json.dumps(record, ensure_ascii=False) + "\n")
     output.flush()
     repeat = f"r{record['repeat']}/{record['repeat_count']} " if "repeat" in record else ""
+    retry = record.get("truncation_retry")
+    budget_note = ""
+    if isinstance(retry, dict):
+        initial = retry["initial"]
+        budget_note = f" budget={initial['max_completion_tokens']}->{record['max_completion_tokens']}"
     print(
         f"{model} {repeat}{done}/{total} {case['category']} "
-        f"{'OK' if record['correct'] else 'FAIL'} elapsed={time.monotonic() - started:.0f}s",
+        f"{'OK' if record['correct'] else 'FAIL'}{budget_note} elapsed={time.monotonic() - started:.0f}s",
         flush=True,
     )
 
@@ -860,6 +916,7 @@ def run_cases(
     repeat: int = 1,
     send_seed: bool = True,
     send_reasoning_effort: bool = True,
+    retry_truncated: bool = False,
     concurrency: int = 1,
     api_key: str | None = None,
     label: str | None = None,
@@ -881,6 +938,8 @@ def run_cases(
     With ``concurrency`` greater than one, attempts are sent by parallel worker threads and
     records stream in completion order; per-case wall-clock (elapsed_seconds) then
     overlaps, so the run measures throughput under load, not per-case latency.
+    ``retry_truncated`` permits one immediate re-request with twice the token budget after
+    a length-limited response; it does not add another results row or count as another repeat.
     """
     if repeat < 1:
         raise ValueError("repeat must be at least 1")
@@ -909,6 +968,7 @@ def run_cases(
         tolerate_errors=tolerate_errors,
         send_seed=send_seed,
         send_reasoning_effort=send_reasoning_effort,
+        retry_truncated=retry_truncated,
         api_key=api_key,
     )
 
@@ -956,6 +1016,7 @@ def run_cases_interleaved(
     repeat: int = 1,
     send_seed: bool = True,
     send_reasoning_effort: bool = True,
+    retry_truncated: bool = False,
     api_keys: list[str | None] | None = None,
     labels: list[str] | None = None,
     started_at: float | None = None,
@@ -967,6 +1028,7 @@ def run_cases_interleaved(
     drift (heat, cache) cannot systematically favour one side, and no run distorts the
     other's throughput. Repeats add an outer round-robin loop and retain the same
     per-case A/B order. Records stream to each model's own output in request order.
+    A truncation retry is part of the current model's logical case and remains sequential.
     """
     if repeat < 1:
         raise ValueError("repeat must be at least 1")
@@ -1020,6 +1082,7 @@ def run_cases_interleaved(
                     tolerate_errors=tolerate_errors,
                     send_seed=send_seed,
                     send_reasoning_effort=send_reasoning_effort,
+                    retry_truncated=retry_truncated,
                     api_key=api_key,
                 )
                 if repeat > 1:
@@ -1485,6 +1548,14 @@ def main(
         help="run every selected case N times and report run-to-run verdict agreement",
     )
     parser.add_argument(
+        "--retry-truncated",
+        action="store_true",
+        help=(
+            "re-request a finish_reason=length response once with twice the completion token budget; "
+            "keep the initial response in the record"
+        ),
+    )
+    parser.add_argument(
         "--no-reasoning-effort",
         action="store_true",
         help="do not send reasoning_effort (for servers that reject unknown payload fields)",
@@ -1603,6 +1674,14 @@ def main(
                     f"{results_path.name} contains duplicate case/repeat {key!r}; refusing an ambiguous resume"
                 )
             seen_attempts.add(key)
+            recorded_retry = record.get("retry_truncated", False)
+            if recorded_retry != args.retry_truncated:
+                recorded_mode = "with" if recorded_retry else "without"
+                requested_mode = "with" if args.retry_truncated else "without"
+                raise SystemExit(
+                    f"{results_path.name} was recorded {recorded_mode} --retry-truncated but resume was "
+                    f"requested {requested_mode} it; use the same mode or another --output-dir"
+                )
         unknown = sorted(seen_ids - {case["id"] for case in all_fixtures})
         if unknown:
             raise SystemExit(
@@ -1680,6 +1759,7 @@ def main(
                 repeat=args.repeat,
                 send_seed=not args.no_seed,
                 send_reasoning_effort=not args.no_reasoning_effort,
+                retry_truncated=args.retry_truncated,
                 concurrency=args.concurrency,
                 api_key=api_keys[0],
                 label=label,
@@ -1706,6 +1786,7 @@ def main(
                 repeat=args.repeat,
                 send_seed=not args.no_seed,
                 send_reasoning_effort=not args.no_reasoning_effort,
+                retry_truncated=args.retry_truncated,
                 api_keys=api_keys,
                 labels=labels,
                 started_at=started,
@@ -1772,6 +1853,7 @@ def main(
                         "reasoning_effort": None if args.no_reasoning_effort else "medium",
                         "concurrency": args.concurrency,
                         "repeat": args.repeat,
+                        "retry_truncated": args.retry_truncated,
                         "system_sha256": hashlib.sha256(SYSTEM.encode()).hexdigest(),
                     },
                 },

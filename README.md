@@ -94,6 +94,9 @@ python3 test_quality_express_1.py --model my-model-a --output-dir runs/2026-09-2
 # three complete rounds measure run-to-run verdict stability at temperature=0
 python3 test_quality_express_1.py --model my-model-a --output-dir runs/repeat-check --repeat 3
 
+# retry each length-limited answer once with twice its completion budget
+python3 test_quality_express_1.py --model my-model-a --output-dir runs/retry-check --retry-truncated
+
 # only the long-context archives (or cap any run with --limit 10)
 python3 test_quality_expanded_1.py --model my-model-b --output-dir runs/2026-09-27 \
   --categories long_context
@@ -139,6 +142,7 @@ All five entry points take the same flags. Flag reference:
 | `--categories` | run a subset by category — exact names or prefixes, comma-separated (`long_context` selects all four needle archives). A token matching nothing is an error, so a typo cannot silently run an empty subset. |
 | `--limit N` | cap the run to the first N selected cases (fixture order). Combines with `--resume`: already-recorded cases stay skipped. |
 | `--repeat N` | run N complete rounds of every selected case and report verdict agreement plus per-round accuracy. Repeated records carry `repeat` / `repeat_count`; `--resume` completes missing case/repeat pairs and requires the same N. Default 1 preserves the classic run. |
+| `--retry-truncated` | when a valid response ends with `finish_reason="length"`, re-request that case once from scratch with twice its `max_completion_tokens`. Off by default. The final response is scored, the initial one is preserved, and `--resume` requires the same mode. |
 | `--concurrency N` | send N cases in parallel (single model only, default 1). Per-case wall-clock then overlaps, so elapsed medians become load numbers rather than latencies — the run prints a note. Each worker thread keeps its own keep-alive connection; the endpoint should handle concurrent connections (standard for inference servers). |
 | `--no-reasoning-effort` | omit `reasoning_effort` from the payload (servers that reject unknown keys). |
 | `--no-seed` | omit `seed` from the payload (same). |
@@ -168,10 +172,13 @@ Every request is sent with `temperature=0`, `top_p=1`, `seed=20260926` and
 `reasoning_effort="medium"` (the last two unless disabled above); per-case
 `max_completion_tokens` come from the fixture. Express, expanded, capability and context
 fixtures use 4096 per case; the harder coding/math profile uses 8192. Existing `fixtures.json`
-files retain their original limits until rebuilt in a new output directory. Prefill probes
-keep a one-token limit independently. Requests reuse a keep-alive TCP connection per endpoint,
-so a run pays the handshake once, not once per case; a dead or closed connection is dropped
-and reconnected on retry.
+files retain their original limits until rebuilt in a new output directory. With
+`--retry-truncated`, only the second request's `max_completion_tokens` is doubled (for example
+4096 → 8192); the fixture itself is unchanged. Each request retains the normal three transport
+attempts, so one case can make at most six HTTP attempts when its first completion is truncated.
+Prefill probes keep a one-token limit independently and never use the doubled-budget retry.
+Requests reuse a keep-alive TCP connection per endpoint, so a run pays the handshake once, not
+once per case; a dead or closed connection is dropped and reconnected on retry.
 
 ### Output
 
@@ -364,13 +371,31 @@ written symbolic answers can be false negatives.
 A reasoning model can spend its whole token budget before it states an answer.
 That is a budget setting, not a quality result, so it is reported separately:
 
-- per record — `finish_reason`, `truncated`, `answer_empty`
+- per record — `finish_reason`, `truncated`, `answer_empty`, `max_completion_tokens`
 - per summary — `truncated`, `answer_empty`, `wrong_and_truncated`,
   `wrong_and_complete`
 - per category — `truncated`, in every profile
 
-If `wrong_and_truncated` is high, raise `max_tokens` before drawing conclusions
-about the model.
+`--retry-truncated` adds one automatic recovery attempt, but only for a valid response whose
+`finish_reason` is exactly `length`. The case is sent again from scratch with double the
+completion budget; the partial answer is not continued. A second `length` response remains
+truncated and causes no third request. The final response alone determines correctness and the
+usual top-level record fields, and there is still only one JSONL row per case/repeat.
+
+Every record states whether the mode was enabled (`retry_truncated`). When a retry occurred,
+`truncation_retry.initial` preserves the first content, tool calls, reasoning, finish reason,
+usage, timings, elapsed time and original budget. Summaries and per-category rows add
+`truncation_retries`, `truncation_retry_completed` (the final response was not truncated) and
+`truncation_retry_errors`. If the second request fails, tolerant profiles record an
+infrastructure error while retaining the initial response; strict express mode aborts as usual.
+Per-case `elapsed_seconds` includes both requests, and decode/TTFT distributions include timings
+from both real completions rather than hiding the first attempt's cost.
+
+A resumed run cannot switch this mode on or off partway through. A/B comparison also refuses
+summaries whose `request_options.retry_truncated` differs, because a doubled-budget recovery is
+not the same request policy. Comparison output includes retry counts whenever they are present.
+Without the flag, behavior and fixture budgets are unchanged; if `wrong_and_truncated` remains
+high after one retry, raise the fixture's `max_tokens` deliberately before drawing conclusions.
 
 ### Failed requests are not wrong answers
 
@@ -415,12 +440,14 @@ so old runs stay comparable.
 ## Tests
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
-subset selection, payload flags, repeats, concurrency, interleave) helpers are covered by
-254 stdlib-only regression tests (no endpoint and no network needed — the request
+subset selection, payload flags, truncation retry, repeats, concurrency, interleave) helpers
+are covered by 266 stdlib-only regression tests (no endpoint and no network needed — the request
 layer and dataset fetches are mocked, including the markdown, degenerate-response and
-fixture-header regressions above). Capability tests cover paired fixture generation,
-schema and tool payloads, strict argument types, malformed responses and null-content
-tool calls. Benchmark tests cover complete fixture sizes, hidden-test separation,
+fixture-header regressions above). Truncation-retry tests cover exact length detection, one
+doubled-budget re-request, initial-response retention, second-attempt errors, concurrent and
+interleaved wiring, resume mode guards and A/B compatibility. Capability tests cover paired
+fixture generation, schema and tool payloads, strict argument types, malformed responses and
+null-content tool calls. Benchmark tests cover complete fixture sizes, hidden-test separation,
 successful and failing code, timeouts, balanced boxed extraction and math equivalence.
 Context tests cover all four task types and lengths, unique and near-label distractors,
 ordered multi-needle extraction, aggregate consistency and fixture reproducibility.
