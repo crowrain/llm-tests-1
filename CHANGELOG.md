@@ -8,6 +8,19 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Streaming TTFT and decode telemetry
+
+- `test_throughput_1.py --streaming` now sends SSE requests with usage reporting and measures
+  client-observed TTFB, first-content TTFT, content-delta gap percentiles and wall decode tok/s.
+  Reasoning deltas are counted separately; wall decode starts at the first content or reasoning
+  delta and requires server-reported usage. Delta gaps are documented as an SSE-arrival proxy,
+  not exact per-token timings, and generated text is never retained (`41d9d9a`).
+- The SSE parser accepts comments and multiline data, requires `[DONE]`, and closes/reconnects
+  failed streams under the normal three-attempt policy. Streaming mode is pinned into resume
+  identity while old non-streaming configurations remain compatible. Eight loopback regressions
+  cover timing, missing usage, reasoning-only output, malformed/incomplete streams, multiline
+  events, HTTP 500 and mode-safe resume; the complete suite is now 298 tests (`41d9d9a`).
+
 ### Baseline and parallel throughput profile
 
 - Added `test_throughput_1.py`, a separate unscored profile that runs deterministic local
