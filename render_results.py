@@ -193,8 +193,12 @@ def check(results_path: Path) -> int:
             print(f"line {line_no}: skipped (composite row, {len(run_dirs)} runs linked)")
             skipped += 1
             continue
-        run_dir = results_path.parent / "runs" / run_dirs[0]
-        summary = json.loads(find_summary(run_dir).read_text(encoding="utf-8"))
+        summary_links = sorted(set(re.findall(r"\((runs/[^/)]+/summary-[^)]+\.json)\)", line)))
+        if len(summary_links) != 1:
+            print(f"line {line_no}: skipped (composite row, {len(summary_links)} summaries linked)")
+            skipped += 1
+            continue
+        summary = json.loads((results_path.parent / summary_links[0]).read_text(encoding="utf-8"))
         problems = check_row(cells, summary)
         rows += 1
         if problems:
