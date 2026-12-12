@@ -519,9 +519,11 @@ def _post_json(url: str, data: bytes, *, timeout: float, api_key: str | None = N
         body = response.read()
     except Exception:
         _connections().pop(key, None)
+        conn.close()
         raise
     if response.status >= 400:
         _connections().pop(key, None)
+        conn.close()
         raise RuntimeError(f"HTTP {response.status} from {url}: {body[:500]!r}")
     return body
 

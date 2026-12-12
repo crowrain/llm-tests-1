@@ -442,9 +442,12 @@ so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, truncation retry, repeats, concurrency, interleave) helpers
-are covered by 274 stdlib-only regression tests (no endpoint and no network needed — the request
-layer and dataset fetches are mocked, including the markdown, degenerate-response and
-fixture-header regressions above). Seven property-style tests generate 4,600 deterministic
+are covered by 282 stdlib-only regression tests (no external endpoint or network access
+needed — dataset fetches and most request-layer tests are mocked, including the markdown,
+degenerate-response and fixture-header regressions above). Eight HTTP chaos tests use a real
+loopback HTTP/1.1 server to verify keep-alive reuse, reconnects after HTTP 500, timeouts and
+mid-body disconnects, retry delays, malformed JSON handling, non-retryable completed responses,
+and end-to-end torn-JSONL `--resume`. Seven property-style tests generate 4,600 deterministic
 fuzzed inputs per run: seeded Markdown/Unicode wrappers, decoy JSON, whitespace variants,
 reasoning prefixes and arbitrary malformed text. They check verdict invariance and crash-freedom
 for choice, GSM8K, JSON and single/multi-needle extraction; every failure reports its seed and
