@@ -234,6 +234,23 @@ streaming mode or sampler flags instead of mixing incompatible measurements. Exi
 non-streaming runs retain their configuration identity and remain resumable. `--overwrite`
 deliberately replaces the telemetry file. Bearer authentication is supported in both modes.
 
+`compare_throughput.py` compares two completed summaries, with deltas defined as **B − A** and
+ratios as **B / A**. Pass two summary files or directories containing one summary each, or one
+directory containing exactly two summaries. Markdown is printed to stdout and can also be saved
+alongside the raw JSON report:
+
+```bash
+python3 compare_throughput.py runs/throughput-a runs/throughput-b \
+  --markdown runs/throughput-comparison.md --json runs/throughput-comparison.json
+python3 compare_throughput.py runs/with-two-throughput-summaries
+```
+
+Comparison requires matching configuration schema, fixtures, baseline mode, load concurrency and
+request options, plus identical configuration hashes. Missing hashes, required phases or ambiguous
+input directories are refused. Reports include per-phase throughput, latency, queue and telemetry
+metrics, request/token coverage, and load/baseline scaling. Missing measurements remain `null` in
+JSON and are shown as `—` in Markdown; no overall winner is inferred from incomplete telemetry.
+
 ### Output
 
 ```
@@ -496,7 +513,7 @@ so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, truncation retry, repeats, concurrency, interleave) helpers
-are covered by 298 stdlib-only regression tests (no external endpoint or network access
+are covered by 307 stdlib-only regression tests (no external endpoint or network access
 needed — dataset fetches and most request-layer tests are mocked, including the markdown,
 degenerate-response and fixture-header regressions above). Eight HTTP chaos tests use a real
 loopback HTTP/1.1 server to verify keep-alive reuse, reconnects after HTTP 500, timeouts and
@@ -506,7 +523,9 @@ wall/token/latency accounting, incomplete usage telemetry, real parallel clients
 records, load-only mode, unusable responses and compatible resume. Eight streaming tests use
 real loopback SSE for TTFB/content TTFT, delta gaps, wall decode, reasoning-only output, missing
 usage, multiline events, malformed or incomplete streams, HTTP reconnect and mode-safe resume.
-Seven property-style tests generate 4,600 deterministic
+Eight comparison tests cover numeric deltas and ratios, missing telemetry, workload/hash guards,
+load-only summaries, Markdown/JSON output and deterministic input resolution. Seven property-style
+tests generate 4,600 deterministic
 fuzzed inputs per run: seeded Markdown/Unicode wrappers, decoy JSON, whitespace variants,
 reasoning prefixes and arbitrary malformed text. They check verdict invariance and crash-freedom
 for choice, GSM8K, JSON and single/multi-needle extraction; every failure reports its seed and
