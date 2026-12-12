@@ -251,6 +251,27 @@ input directories are refused. Reports include per-phase throughput, latency, qu
 metrics, request/token coverage, and load/baseline scaling. Missing measurements remain `null` in
 JSON and are shown as `—` in Markdown; no overall winner is inferred from incomplete telemetry.
 
+`sweep_throughput.py` runs the same model and workload at several concurrency levels in ascending
+order. Pass at least two unique comma-separated levels; all other throughput arguments are forwarded
+unchanged:
+
+```bash
+python3 sweep_throughput.py --model my-model-a --output-dir runs/sweep-a \
+  --concurrency 1,2,4,8 --streaming
+```
+
+Each level is isolated in `concurrency-N/` with independent fixtures, telemetry, summary and resume
+identity. `--resume` continues every level, while `--overwrite` deliberately replaces each level's
+telemetry. A failed level stops the sweep before a final report is written. The default runs a fresh
+baseline at every level; `--no-baseline` makes every level load-only. Levels run sequentially against
+the same endpoint, so later levels may see warm prompt caches.
+
+The root `throughput-sweep.md` and `throughput-sweep.json` combine per-level throughput, latency,
+TTFT, wall decode, errors, token coverage and baseline scaling. Adjacent-level transitions expose
+throughput gains and latency regressions as **higher / lower concurrency** ratios. The sweep verifies
+that model, fixtures, baseline mode and request options stay fixed; it does not select an optimal
+concurrency automatically. Custom report paths are available through `--markdown` and `--json`.
+
 ### Output
 
 ```
@@ -513,7 +534,7 @@ so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, truncation retry, repeats, concurrency, interleave) helpers
-are covered by 307 stdlib-only regression tests (no external endpoint or network access
+are covered by 315 stdlib-only regression tests (no external endpoint or network access
 needed — dataset fetches and most request-layer tests are mocked, including the markdown,
 degenerate-response and fixture-header regressions above). Eight HTTP chaos tests use a real
 loopback HTTP/1.1 server to verify keep-alive reuse, reconnects after HTTP 500, timeouts and
@@ -524,8 +545,10 @@ records, load-only mode, unusable responses and compatible resume. Eight streami
 real loopback SSE for TTFB/content TTFT, delta gaps, wall decode, reasoning-only output, missing
 usage, multiline events, malformed or incomplete streams, HTTP reconnect and mode-safe resume.
 Eight comparison tests cover numeric deltas and ratios, missing telemetry, workload/hash guards,
-load-only summaries, Markdown/JSON output and deterministic input resolution. Seven property-style
-tests generate 4,600 deterministic
+load-only summaries, Markdown/JSON output and deterministic input resolution. Eight sweep tests cover
+level parsing, cross-level compatibility, adjacent transitions, report formatting, isolated CLI
+orchestration, failure handling and a real two-level loopback run. Seven property-style tests generate
+4,600 deterministic
 fuzzed inputs per run: seeded Markdown/Unicode wrappers, decoy JSON, whitespace variants,
 reasoning prefixes and arbitrary malformed text. They check verdict invariance and crash-freedom
 for choice, GSM8K, JSON and single/multi-needle extraction; every failure reports its seed and

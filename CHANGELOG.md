@@ -8,6 +8,16 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Throughput concurrency sweep
+
+- Added `sweep_throughput.py` to run one model and workload at multiple isolated concurrency levels.
+  It forwards the existing streaming/resume options, validates cross-level compatibility, and writes
+  Markdown and JSON reports with per-level metrics and adjacent throughput/latency transitions without
+  selecting an artificial optimum (`a182764`).
+- Eight regressions cover level parsing, compatibility guards, missing telemetry, report formatting,
+  CLI forwarding, failure handling, load-only mode and a real two-level loopback run; the complete
+  suite is now 315 tests (`a182764`).
+
 ### Throughput summary comparison
 
 - Added `compare_throughput.py` for like-for-like A/B reports from two throughput summaries. It
