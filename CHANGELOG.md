@@ -8,6 +8,20 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Baseline and parallel throughput profile
+
+- Added `test_throughput_1.py`, a separate unscored profile that runs deterministic local
+  fixtures sequentially and then with N parallel clients. Distinct answer-free JSONL/JSON files
+  report wall-clock request and aggregate token throughput, latency and queue percentiles,
+  backend prompt/decode distributions, load/baseline scaling and decode degradation. Aggregate
+  token rates require complete usage coverage, and backend `prompt_ms` is not mislabeled as
+  streaming TTFT. Per-client keep-alive pools are closed explicitly at phase end (`eeb820f`).
+- Throughput `--resume` truncates torn JSONL, skips complete phase/case pairs, accumulates active
+  and per-phase wall checkpoints, and refuses changed workload or request options. Eight offline
+  regressions cover deterministic fixtures, metric accounting, real parallel loopback clients,
+  missing usage, errors, load-only mode and resume; the complete suite is now 290 tests
+  (`eeb820f`).
+
 ### End-to-end HTTP chaos tests
 
 - Eight stdlib-only regressions now exercise a real loopback HTTP/1.1 server: keep-alive reuse,
