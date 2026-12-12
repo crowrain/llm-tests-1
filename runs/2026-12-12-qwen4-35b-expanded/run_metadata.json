@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-12",
+  "timezone": "Europe/Moscow",
+  "host": {
+    "name": ".42",
+    "os": "Ubuntu 26.04.1 LTS",
+    "cpu": "AMD Ryzen 9 5900X, 12 cores / 24 threads",
+    "system_memory": "125 GiB",
+    "gpus": [
+      {
+        "name": "NVIDIA GeForce RTX 5070 Ti",
+        "memory_mib": 16303,
+        "device": 0
+      },
+      {
+        "name": "NVIDIA GeForce RTX 5070 Ti",
+        "memory_mib": 16303,
+        "device": 1
+      }
+    ],
+    "nvidia_driver": "615.71.09"
+  },
+  "benchmark": {
+    "repository": "https://github.com/crowrain/llm-tests-1",
+    "harness_revision": "446a74a4da588c2e300f98f4a0d668cf1c7c79a4",
+    "profile": "expanded",
+    "fixtures_file_sha256": "1e432450dc8b895ee51b07776100c0bbb1caf00cf396c8df8625e6a0ed0bcb87",
+    "fixtures_content_sha256": "264f93d457e08fd4522d2944813f11cf66805f2c6469ca34070566f8d5f48337",
+    "probe_sha256": "6e670718238961bba0d985dda4122f6a745bd70d07539d678eefb858b6a17f81",
+    "cases": 266,
+    "prefill_requests_per_model": 30,
+    "request_options": {
+      "temperature": 0,
+      "top_p": 1,
+      "seed": 20260926,
+      "reasoning_effort": "medium",
+      "concurrency": 1,
+      "repeat": 1,
+      "system_sha256": "0dbe0ad3e7e2fc9d01082ca5096345546a0074157d071e07b07aa8fb012d1563"
+    },
+    "models": [
+      {
+        "label": "capy-flash-qwen4-nvfp4",
+        "model": "Qwen4-35B-A3B NVFP4",
+        "backend": "Capy Flash v0.17.5 / NInfer, profile 35b-a3b",
+        "weights": "NVFP4",
+        "devices": "1,0 (TP2)",
+        "kv_dtype": "int8 (profile default)",
+        "max_context": 262144,
+        "run_id": "6640c18e-5033-4e66-9a9b-f8e617961c81",
+        "elapsed_seconds": 457.380156272
+      },
+      {
+        "label": "basalt-qwen4-nvfp4",
+        "model": "Qwen4-35B-A3B NVFP4",
+        "backend": "Basalt v0.7.3",
+        "weights": "NVFP4",
+        "devices": "1",
+        "kv_dtype": "int8",
+        "max_context": 262144,
+        "expert_cache": "auto",
+        "prefill": "auto",
+        "run_id": "e9db02c0-b9c4-4247-b8a4-7b2775c843af",
+        "elapsed_seconds": 279.39886722199844
+      },
+      {
+        "label": "basalt-qwen4-mxfp8",
+        "model": "Qwen4-35B-A3B MXFP8",
+        "backend": "Basalt v0.7.3",
+        "weights": "MXFP8",
+        "devices": "1",
+        "kv_dtype": "int8",
+        "max_context": 262144,
+        "expert_cache": "auto",
+        "prefill": "auto",
+        "run_id": "5e5b2065-e6ed-418f-a7c6-a9742fcd6aaf",
+        "elapsed_seconds": 539.0791236960013
+      }
+    ]
+  }
+}
