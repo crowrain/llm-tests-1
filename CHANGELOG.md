@@ -8,6 +8,16 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Throughput summary comparison
+
+- Added `compare_throughput.py` for like-for-like A/B reports from two throughput summaries. It
+  verifies configuration identity and required phases, reports B−A deltas and B/A ratios for
+  baseline/load metrics and scaling, preserves missing telemetry, and writes Markdown and JSON
+  without inventing an overall winner (`2485682`).
+- Eight offline regressions cover numeric comparisons, workload and hash guards, load-only mode,
+  report formatting, CLI output and deterministic input resolution; the complete suite is now
+  307 tests (`2485682`).
+
 ### Streaming TTFT and decode telemetry
 
 - `test_throughput_1.py --streaming` now sends SSE requests with usage reporting and measures
