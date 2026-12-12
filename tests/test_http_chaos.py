@@ -49,6 +49,11 @@ class ChaosServer(ThreadingHTTPServer):
             self.connection_count += 1
         super().finish_request(request, client_address)
 
+    def handle_error(self, request, client_address):
+        if sys.exc_info()[0] is ConnectionResetError:
+            return
+        super().handle_error(request, client_address)
+
 
 class ChaosHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"

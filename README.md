@@ -113,9 +113,9 @@ python3 test_quality_benchmarks_1.py --model my-model-a \
 python3 test_quality_context_1.py --model my-model-a \
   --output-dir runs/context-a --categories long_context_multi,long_context_aggregate
 
-# sequential baseline followed by four parallel clients; answers are not scored or saved
+# sequential baseline followed by four parallel SSE clients; answers are not scored or saved
 python3 test_throughput_1.py --model my-model-a \
-  --output-dir runs/throughput-a --concurrency 4
+  --output-dir runs/throughput-a --concurrency 4 --streaming
 
 # strict A/B interleave: both models answer every case, one request at a time
 python3 test_quality_express_1.py --model my-model-a,my-model-b \
@@ -210,16 +210,29 @@ it is `null` unless every successful response has a numeric token count. The mea
 and coverage fraction remain visible separately. No token count is inferred from generated text.
 
 Backend `predicted_per_second` and `prompt_ms` have their own p50/p95 distributions. The latter is
-**backend prompt-processing time, not wall-clock/streaming TTFT**. `load_vs_baseline` reports
+**backend prompt-processing time**, not client-observed TTFT. `load_vs_baseline` reports
 aggregate-throughput and latency ratios plus per-request backend decode scaling/degradation. The
 load phase follows the baseline with the same prompts, so prompt caches may already be warm; for
 a cold load-only measurement, restart the server and use `--no-baseline` in a fresh output
 directory.
 
+With `--streaming`, requests use `stream: true` and `stream_options.include_usage: true`. Per
+request and per phase, the profile adds wall-clock **TTFB** (response headers), **TTFT** (the
+first non-empty `delta.content`), content-delta gap p50/p95 and wall decode tok/s. Reasoning
+deltas do not trigger content TTFT and are counted separately. Wall decode starts at the first
+content **or reasoning** delta and ends after `[DONE]`; it uses the server-reported completion
+count and is `null` when usage is absent. Content-delta gaps are an SSE-arrival proxy for
+inter-token latency, not a claim that every delta contains exactly one token. Generated content
+and reasoning are never retained. Multiline SSE events and comments are accepted; malformed
+JSON, transport failures and a stream without `[DONE]` close the connection and use the normal
+three-attempt retry policy. Without `--streaming`, the original non-streaming metrics are
+unchanged.
+
 `--resume` skips complete phase/case pairs, truncates a torn JSONL line and accumulates active
-wall and per-phase checkpoints. It refuses changed fixtures, concurrency, baseline mode or
-sampler flags instead of mixing incompatible measurements. `--overwrite` deliberately replaces
-the telemetry file. Transport retries and bearer authentication use the shared HTTP layer.
+wall and per-phase checkpoints. It refuses changed fixtures, concurrency, baseline mode,
+streaming mode or sampler flags instead of mixing incompatible measurements. Existing
+non-streaming runs retain their configuration identity and remain resumable. `--overwrite`
+deliberately replaces the telemetry file. Bearer authentication is supported in both modes.
 
 ### Output
 
@@ -483,15 +496,17 @@ so old runs stay comparable.
 
 The scoring, extraction, summary, run-loop, HTTP-layer and CLI (fixtures, resume,
 subset selection, payload flags, truncation retry, repeats, concurrency, interleave) helpers
-are covered by 290 stdlib-only regression tests (no external endpoint or network access
+are covered by 298 stdlib-only regression tests (no external endpoint or network access
 needed — dataset fetches and most request-layer tests are mocked, including the markdown,
 degenerate-response and fixture-header regressions above). Eight HTTP chaos tests use a real
 loopback HTTP/1.1 server to verify keep-alive reuse, reconnects after HTTP 500, timeouts and
 mid-body disconnects, retry delays, malformed JSON handling, non-retryable completed responses,
 and end-to-end torn-JSONL `--resume`. Eight throughput tests cover deterministic fixtures,
 wall/token/latency accounting, incomplete usage telemetry, real parallel clients, answer-free
-records, load-only mode, unusable responses and compatible resume. Seven property-style tests
-generate 4,600 deterministic
+records, load-only mode, unusable responses and compatible resume. Eight streaming tests use
+real loopback SSE for TTFB/content TTFT, delta gaps, wall decode, reasoning-only output, missing
+usage, multiline events, malformed or incomplete streams, HTTP reconnect and mode-safe resume.
+Seven property-style tests generate 4,600 deterministic
 fuzzed inputs per run: seeded Markdown/Unicode wrappers, decoy JSON, whitespace variants,
 reasoning prefixes and arbitrary malformed text. They check verdict invariance and crash-freedom
 for choice, GSM8K, JSON and single/multi-needle extraction; every failure reports its seed and

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, TextIO
 
 import quality_common as qc
+import throughput_streaming as ts
 
 
 PROFILE = "throughput"
@@ -74,20 +75,25 @@ def configuration(
     baseline: bool,
     send_seed: bool,
     send_reasoning_effort: bool,
+    streaming: bool = False,
 ) -> dict[str, Any]:
+    request_options = {
+        "temperature": 0,
+        "top_p": 1,
+        "seed": SEED if send_seed else None,
+        "reasoning_effort": "medium" if send_reasoning_effort else None,
+        "system_sha256": hashlib.sha256(qc.SYSTEM.encode()).hexdigest(),
+    }
+    # Keep the original non-streaming configuration hash so existing runs remain resumable.
+    if streaming:
+        request_options["streaming"] = True
     return {
         "schema_version": 1,
         "profile": PROFILE,
         "fixtures_sha256": qc.cases_sha256(cases),
         "baseline_enabled": baseline,
         "load_concurrency": concurrency,
-        "request_options": {
-            "temperature": 0,
-            "top_p": 1,
-            "seed": SEED if send_seed else None,
-            "reasoning_effort": "medium" if send_reasoning_effort else None,
-            "system_sha256": hashlib.sha256(qc.SYSTEM.encode()).hexdigest(),
-        },
+        "request_options": request_options,
     }
 
 
@@ -133,6 +139,7 @@ def _request_record(
     send_seed: bool,
     send_reasoning_effort: bool,
     api_key: str | None,
+    streaming: bool,
 ) -> dict[str, Any]:
     request_started = time.monotonic()
     record = {
@@ -148,10 +155,12 @@ def _request_record(
         "max_tokens": case["max_tokens"],
         "queue_delay_seconds": request_started - phase_started,
         "run_id": run_id,
+        "streaming": streaming,
         "error": None,
     }
     try:
-        response = qc.request(
+        requester = ts.request if streaming else qc.request
+        response = requester(
             base_url,
             model,
             case,
@@ -161,6 +170,8 @@ def _request_record(
             send_reasoning_effort=send_reasoning_effort,
             api_key=api_key,
         )
+        if streaming:
+            record.update(response.pop("stream_metrics"))
         choices = response.get("choices") if isinstance(response, dict) else None
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
             raise ValueError("no usable choice in completion response")
@@ -218,6 +229,7 @@ def run_phase(
     send_seed: bool = True,
     send_reasoning_effort: bool = True,
     api_key: str | None = None,
+    streaming: bool = False,
 ) -> list[dict[str, Any]]:
     """Run pending cases, streaming records in completion order and flushing each one."""
     if phase not in {"baseline", "load"}:
@@ -261,6 +273,7 @@ def run_phase(
                         send_seed=send_seed,
                         send_reasoning_effort=send_reasoning_effort,
                         api_key=api_key,
+                        streaming=streaming,
                     )
                 )
         finally:
@@ -294,6 +307,14 @@ def run_phase(
     return records
 
 
+def _metric_values(records: list[dict[str, Any]], key: str, *, positive: bool = False) -> list[float]:
+    return [
+        value
+        for record in records
+        if (value := _number(record.get(key), positive=positive)) is not None
+    ]
+
+
 def summarize_phase(records: list[dict[str, Any]]) -> dict[str, Any]:
     """Aggregate one phase; aggregate token rate requires complete usage coverage."""
     successful = [record for record in records if not record.get("error")]
@@ -320,12 +341,18 @@ def summarize_phase(records: list[dict[str, Any]]) -> dict[str, Any]:
     measured_tokens = [
         value for record in successful if (value := _number(record.get("completion_tokens"))) is not None
     ]
+    ttfb_values = _metric_values(successful, "ttfb_seconds")
+    ttft_values = _metric_values(successful, "ttft_seconds")
+    wall_decode_values = _metric_values(successful, "wall_decode_tps", positive=True)
+    delta_gap_p50_values = _metric_values(successful, "content_delta_gap_p50_seconds")
+    delta_gap_p95_values = _metric_values(successful, "content_delta_gap_p95_seconds")
     complete_token_coverage = bool(successful) and len(measured_tokens) == len(successful)
     return {
         "requests": len(records),
         "successful": len(successful),
         "errors": len(records) - len(successful),
         "truncated": sum(record.get("finish_reason") == "length" for record in successful),
+        "streaming_requests": sum(bool(record.get("streaming")) for record in records),
         "wall_seconds": wall if records else None,
         "request_throughput_per_second": len(successful) / wall if wall > 0 else None,
         "aggregate_output_tps": sum(measured_tokens) / wall if complete_token_coverage and wall > 0 else None,
@@ -339,6 +366,14 @@ def summarize_phase(records: list[dict[str, Any]]) -> dict[str, Any]:
         "backend_decode_tps_p95": _percentile(decode_rates, 0.95),
         "backend_prompt_ms_p50": _percentile(prompt_ms, 0.50),
         "backend_prompt_ms_p95": _percentile(prompt_ms, 0.95),
+        "ttfb_p50_seconds": _percentile(ttfb_values, 0.50),
+        "ttfb_p95_seconds": _percentile(ttfb_values, 0.95),
+        "ttft_p50_seconds": _percentile(ttft_values, 0.50),
+        "ttft_p95_seconds": _percentile(ttft_values, 0.95),
+        "wall_decode_tps_p50": _percentile(wall_decode_values, 0.50),
+        "wall_decode_tps_p95": _percentile(wall_decode_values, 0.95),
+        "content_delta_gap_p50_seconds": _percentile(delta_gap_p50_values, 0.50),
+        "content_delta_gap_p95_seconds": _percentile(delta_gap_p95_values, 0.95),
     }
 
 
@@ -347,20 +382,29 @@ def _ratio(numerator: float | None, denominator: float | None) -> float | None:
 
 
 def compare_phases(baseline: dict[str, Any] | None, load: dict[str, Any]) -> dict[str, Any]:
-    """Compare load with the sequential phase without calling backend prompt_ms wall TTFT."""
+    """Compare baseline and load while keeping wall-clock and backend metrics distinct."""
     if baseline is None:
         return {
             "aggregate_output_tps_ratio": None,
             "latency_p50_ratio": None,
             "backend_decode_tps_ratio": None,
             "backend_decode_degradation_percent": None,
+            "ttft_p50_ratio": None,
+            "wall_decode_tps_ratio": None,
+            "wall_decode_degradation_percent": None,
         }
     decode_ratio = _ratio(load["backend_decode_tps_p50"], baseline["backend_decode_tps_p50"])
+    wall_decode_ratio = _ratio(load.get("wall_decode_tps_p50"), baseline.get("wall_decode_tps_p50"))
     return {
         "aggregate_output_tps_ratio": _ratio(load["aggregate_output_tps"], baseline["aggregate_output_tps"]),
         "latency_p50_ratio": _ratio(load["latency_p50_seconds"], baseline["latency_p50_seconds"]),
         "backend_decode_tps_ratio": decode_ratio,
         "backend_decode_degradation_percent": (1 - decode_ratio) * 100 if decode_ratio is not None else None,
+        "ttft_p50_ratio": _ratio(load.get("ttft_p50_seconds"), baseline.get("ttft_p50_seconds")),
+        "wall_decode_tps_ratio": wall_decode_ratio,
+        "wall_decode_degradation_percent": (
+            (1 - wall_decode_ratio) * 100 if wall_decode_ratio is not None else None
+        ),
     }
 
 
@@ -402,6 +446,11 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-tokens", type=int, default=256, metavar="N")
     parser.add_argument("--timeout", type=float, default=900, metavar="SECONDS")
     parser.add_argument("--retry-delay", type=float, default=4.0, metavar="SECONDS")
+    parser.add_argument(
+        "--streaming",
+        action="store_true",
+        help="use SSE and measure wall-clock TTFB, content TTFT and decode timing",
+    )
     parser.add_argument("--make-fixtures", action="store_true")
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--overwrite", action="store_true")
@@ -509,6 +558,7 @@ def main() -> None:
         baseline=baseline_enabled,
         send_seed=not args.no_seed,
         send_reasoning_effort=not args.no_reasoning_effort,
+        streaming=args.streaming,
     )
     config_sha256 = configuration_sha256(config)
     if args.resume:
@@ -562,6 +612,7 @@ def main() -> None:
                     send_seed=not args.no_seed,
                     send_reasoning_effort=not args.no_reasoning_effort,
                     api_key=api_key or None,
+                    streaming=args.streaming,
                 )
             )
     summary = {
