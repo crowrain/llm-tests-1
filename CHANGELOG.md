@@ -8,6 +8,15 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### End-to-end HTTP chaos tests
+
+- Eight stdlib-only regressions now exercise a real loopback HTTP/1.1 server: keep-alive reuse,
+  reconnects after HTTP 500, retry delays, timeouts, mid-body disconnects, malformed JSON,
+  completed-but-unusable responses, and torn-JSONL `--resume`. The complete offline suite is now
+  282 tests and requires no external network or inference endpoint (`0bb2581`).
+- Failed HTTP exchanges now explicitly close their discarded connections instead of leaking
+  sockets after transport errors or HTTP error statuses (`0bb2581`).
+
 ### Deterministic extraction fuzzing
 
 - Seven stdlib-only property-style tests now generate 4,600 seeded Markdown/Unicode wrappers,

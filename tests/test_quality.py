@@ -820,6 +820,9 @@ class KeepAliveTests(unittest.TestCase):
         def getresponse(self):
             return self.response
 
+        def close(self):
+            pass
+
     def setUp(self):
         self.FakeConn.instances = []
         qc._LOCAL.conns = {}
