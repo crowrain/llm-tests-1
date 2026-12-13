@@ -1,0 +1,77 @@
+{
+  "run_date": "2026-12-13",
+  "model_display_name": "Basalt Qwen3.8 FN NVFP4 DQ6_K (2x RTX 5070 Ti, GPU1 primary, peer, ctx 262144)",
+  "model_id": "Qwen3.8-FN-NVFP4-DQ6K-Basalt",
+  "repository": "crowrain/llm-tests-1",
+  "harness_commit": "0cd16dc76c421cfaa496b14300bc38e356e815ad",
+  "host": {
+    "gpu_count": 2,
+    "gpu": "NVIDIA GeForce RTX 5070 Ti",
+    "gpu_memory_mib_each": 16303,
+    "driver": "615.71.09",
+    "os": "Ubuntu 26.04.1 LTS",
+    "runtime": "Basalt v0.7.3",
+    "max_context_tokens": 262144,
+    "gpu_order": "1,0",
+    "gpu_mode": "peer",
+    "kv_cache": "int8"
+  },
+  "quality_request_options": {
+    "temperature": 0,
+    "top_p": 1,
+    "seed": 20260926,
+    "reasoning_effort": "medium",
+    "concurrency": 1,
+    "repeat": 1,
+    "retry_truncated": false
+  },
+  "profiles": {
+    "capabilities": {
+      "run_id": "fbc6f608-aeea-4a03-bc4e-65d1187eeb9b",
+      "total": 36,
+      "correct": 36,
+      "errors": 0,
+      "truncated": 0,
+      "elapsed_seconds": 127.74283026997
+    },
+    "context": {
+      "run_id": "9d8a1bb4-065e-4694-b17b-8ee4c04e1b9a",
+      "total": 16,
+      "correct": 16,
+      "errors": 0,
+      "truncated": 0,
+      "elapsed_seconds": 439.56297413492575
+    },
+    "benchmarks": {
+      "run_id": "ff6742a6-0b1c-460b-9f52-5342761c1328",
+      "total": 1164,
+      "correct": 1087,
+      "errors": 0,
+      "truncated": 3,
+      "elapsed_seconds": 9030.573358075693
+    },
+    "throughput": {
+      "run_id": "101ec8f0-a91d-4526-b8cc-47a673fe563f",
+      "elapsed_seconds": 77.46759664593264
+    }
+  },
+  "throughput_request_options": {
+    "streaming": true,
+    "load_concurrency": 4,
+    "requests_per_phase": 12,
+    "prompt_chars": [
+      256,
+      4096,
+      16384
+    ],
+    "max_completion_tokens": 256
+  },
+  "comparisons_to_other_runs": false,
+  "published_artifacts": [
+    "summary-capabilities.json",
+    "summary-context.json",
+    "summary-benchmarks.json",
+    "summary-throughput.json",
+    "run_metadata.json"
+  ]
+}
