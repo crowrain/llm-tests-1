@@ -9,6 +9,8 @@
 как показатель sustained throughput; в новых прогонах cold prefill приводится
 отдельно по длинам, cached-замеры сохранены в JSONL.
 
+Новые профили (Capabilities, Mini-RULER, HumanEval/MBPP/MATH-500 и потоковая производительность): [Basalt Qwen4 35B A3B NVFP4, 2× RTX 5070 Ti](RESULTS-BASALT-QWEN4-2026-12-13.md).
+
 ## Ryzen 9 5900X + дискретные NVIDIA GPU
 
 Тестовый хост `a5900x-rtx4080`: **AMD Ryzen 9 5900X**, 12 ядер / 24 потока,
