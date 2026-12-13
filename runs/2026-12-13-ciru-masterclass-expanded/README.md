@@ -13,7 +13,7 @@
 | Needle 16K / 64K / 128K / 180K | 4 / 4 |
 | **Итого** | **259 / 266 (97,37%)** |
 
-Ошибок API и усечённых ответов нет; семь ответов неверны. Needle-набор содержит по одному примеру на длину: все четыре пройдены, но это не доказывает общую надёжность поиска на длинном контексте. Набор текстовый: он не оценивает vision и tool calling. Harness не получил от Loom token-per-second timings, поэтому `median_decode_tps` не указан.
+Ошибок API и усечённых ответов нет; семь ответов неверны. Needle-набор содержит по одному примеру на длину: все четыре пройдены, но это не доказывает общую надёжность поиска на длинном контексте. Набор текстовый: он не оценивает vision и tool calling. Harness не получил от Loom backend token-per-second timings, поэтому `median_decode_tps` в summary не указан.
 
 | Длина | Токенов во входе, медиана | Cold prefill end-to-end, ток/с |
 |---|---:|---:|
@@ -23,5 +23,19 @@
 | 180K | 182256 | 3541,7 |
 
 Для каждой длины выполнено три cold-запроса и три повтора; скорость cold рассчитана harness как входные токены / wall time. Повторы на 16K–180K подтвердили переиспользование более 99,9% токенов KV-кэша; их wall time не следует трактовать как скорость полного префилла.
+
+
+## Потоковый decode throughput (отдельный замер)
+
+После expanded-прогона выполнено по три потоковых запроса на каждом размере контекста через профиль llama-swap `Ciru-MASTERCLASS-Qwen4-35B-A3B-DFlash2-1M`, проксирующий тот же Loom 0.3.0 + DFlash2 на Radeon 8060S. Каждый запрос сгенерировал 256 токенов до лимита (`finish_reason=length`). Скорость рассчитана как число completion-токенов, делённое на интервал от первого streaming output (reasoning или content) до последнего delta. Это end-to-end клиентский decode, не backend timing Loom; в него входит задержка HTTP/streaming маршрута.
+
+| Контекст | Фактический input, токенов | Decode E2E, медиана ток/с (3 повтора) | Диапазон, ток/с |
+|---|---:|---:|---:|
+| 16K | 16280 | 131,1 | 107,2–131,6 |
+| 64K | 64300 | 136,3 | 132,2–150,6 |
+| 128K | 128322 | 125,1 | 118,9–157,2 |
+| 180K | 180392 | 120,7 | 114,7–139,5 |
+
+Сырые данные: [decode-stream-ciru-masterclass-v61.jsonl](decode-stream-ciru-masterclass-v61.jsonl). Отдельно измеренный cold prefill end-to-end приведён выше; backend prefill/decode timings Loom не предоставил.
 
 [Фикстуры](fixtures.json) · [Ответы](results-ciru-masterclass-v61.jsonl) · [Замеры prefill](prefill-ciru-masterclass-v61.jsonl) · [Сводка](summary-ciru-masterclass-v61.json)

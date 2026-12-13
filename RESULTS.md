@@ -89,7 +89,7 @@ NVIDIA 610.88.
 
 | Дата | Модель и квант | Backend / режим | Верно | GSM8K | ARC | MMLU | JSON | Контекст | Ошибки / усечения | Decode backend, ток/с | Cold prefill backend, ток/с (16K / 64K / 128K / 180K) | Время | Сводка |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|
-| 2026-12-13 | Qwen4-35B-A3B **Ciru MASTERCLASS v6.1** | Loom 0.3.0 + DFlash2; Radeon 8060S, контекст 1 048 576 | 🟩 259/266 (97,37%) | 🟩 97/100 | 🟩 98/100 | 🟩 48/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | нет данных | нет данных²⁶ | 13:16 | [отчёт](runs/2026-12-13-ciru-masterclass-expanded/README.md) · [JSON](runs/2026-12-13-ciru-masterclass-expanded/summary-ciru-masterclass-v61.json) · [prefill](runs/2026-12-13-ciru-masterclass-expanded/prefill-ciru-masterclass-v61.jsonl) |
+| 2026-12-13 | Qwen4-35B-A3B **Ciru MASTERCLASS v6.1** | Loom 0.3.0 + DFlash2; Radeon 8060S, контекст 1 048 576 | 🟩 259/266 (97,37%) | 🟩 97/100 | 🟩 98/100 | 🟩 48/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | backend: нет данных; E2E: 131,1 / 136,3 / 125,1 / 120,7²⁶ | backend: нет данных; E2E: 3718,9 / 3634,1 / 3569,3 / 3541,7²⁶ | 13:16 | [отчёт](runs/2026-12-13-ciru-masterclass-expanded/README.md) · [JSON](runs/2026-12-13-ciru-masterclass-expanded/summary-ciru-masterclass-v61.json) · [prefill](runs/2026-12-13-ciru-masterclass-expanded/prefill-ciru-masterclass-v61.jsonl) · [decode E2E](runs/2026-12-13-ciru-masterclass-expanded/decode-stream-ciru-masterclass-v61.jsonl) |
 | 2026-12-06 | Qwen4-35B-A3B **UD-Q4_K_XL** | Gufo 0.40.0 ROCm; Radeon 8060S, MTP, контекст 262k | 🟩 257/266 (96,62%)²³ | 🟩 97/100 | 🟩 98/100 | 🟩 47/50 | 🟩 11/12 | 🟩 4/4 | 🟩 0 / 🟨 1 | 98,7 | 2804,7 / 2794,6 / 2671,2 / 2583,1 | 20:11 | [отчёт](runs/2026-12-06-gufo-qwen4-expanded/README.md) · [JSON](runs/2026-12-06-gufo-qwen4-expanded/summary-gufo-qwen4-35b-a3b-ud-q4-k-xl-mtp-256k.json) · [prefill](runs/2026-12-06-gufo-qwen4-expanded/prefill-gufo-qwen4-35b-a3b-ud-q4-k-xl-mtp-256k.jsonl) |
 | 2026-09-27 | Ornith-1.5 35B-A3B **ROCmFP4 STRIX_LEAN** | llama.cpp ROCm | 🟩 241/266 (90,60%)⁴ | 🟩 93/100 | 🟩 97/100 | 🟨 39/50 | 🟩 12/12 | 🟥 0/4 | 🟩 0 / 🟥 14 | 70,7 | нет данных | 34:39 | [JSON](runs/2026-09-27-ornith-strix-expanded/summary-ornith-1.5-35b-a3b-rocmfp4-strix-lean.json) |
 | 2026-09-27–28 | DeepSeek V4 Flash 0731 **IQ3_XXS** | Vulkan + DSpark, Q8_0 KV, контекст 262k | 🟩 252/266 (94,74%)⁵ | 🟩 93/100 | 🟩 97/100 | 🟩 46/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟨 8 | 28,4 | нет данных | 49:30 | [JSON](runs/2026-09-27-deepseek-v4-flash-expanded/summary-deepseek-v4-flash-0731-iq3xxs-vulkan-dspark.json) |
@@ -101,7 +101,7 @@ NVIDIA 610.88.
 
 **Цветовая шкала:** 🟩 90–100%, 🟨 75–<90%, 🟥 <75% правильных ответов. Для
 ошибок и усечений шкала обратная: 🟩 0, 🟨 1–8, 🟥 больше 8 случаев.
-Decode — медиана из backend `timings`; cold prefill backend указывается отдельно
+Decode — медиана из backend `timings`, кроме отдельно помеченных E2E замеров CIRU; cold prefill backend указывается отдельно
 по каждой длине в новой колонке, в токенах в секунду; «нет данных» означает, что
 для старого прогона таких измерений не сохранено. «Контекст» — число правильных
 ответов в поисковых заданиях на 16k, 64k, 128k и 180k токенов. В столбце
@@ -220,4 +220,4 @@ scored-часть и 30 prefill-проб. На Windows харнесс запус
 ²⁵ Прогон official Strata 0.2.28 на Ubuntu 26.04.1, Ryzen 7 5700X и RTX 4080 SUPER использует 266 заданий и 30 prefill-проб. Ошибок API и усечений нет, восемь завершённых ответов неверны. Все четыре needle-задания пройдены вплоть до 182256 входных токенов. MTP включён, контекст 262144, KV int8 с 32768 resident-токенами, prefill 4096. В таблице приведены cold backend prefill; повторы использовали KV-кэш. Набор не проверяет vision или tool calling.
 
 
-²⁶ В этом запуске Loom не вернул harness backend timings, поэтому decode и backend prefill в таблице не указаны. В [отчёте](runs/2026-12-13-ciru-masterclass-expanded/README.md) приведён отдельно рассчитанный cold prefill end-to-end: 3718,9 / 3634,1 / 3569,3 / 3541,7 ток/с для 16K / 64K / 128K / 180K. Это wall-time показатель, его нельзя сравнивать напрямую с backend prefill в остальных строках.
+²⁶ В expanded-прогоне Loom не вернул backend timings. Decode E2E измерен отдельно тремя потоковыми запросами по 256 выходных токенов на длину; фактические входы — 16280 / 64300 / 128322 / 180392 токенов, медианы decode — 131,1 / 136,3 / 125,1 / 120,7 ток/с. Cold prefill E2E из expanded-прогона — 3718,9 / 3634,1 / 3569,3 / 3541,7 ток/с. Эти клиентские wall-time значения включают streaming/API overhead и напрямую не сопоставимы с backend timings других строк. [Сырые decode-замеры](runs/2026-12-13-ciru-masterclass-expanded/decode-stream-ciru-masterclass-v61.jsonl).
