@@ -13,6 +13,8 @@ so two runs compare the same work.
 
 See the [benchmark results](RESULTS.md) for tested models, hardware, accuracy and speed.
 
+**[Методика бенчмарка и инструкция по запуску на русском](BENCHMARK_RU.md)**
+
 ## Harness profiles
 
 | | `test_quality_express_1.py` | `test_quality_expanded_1.py` | `test_quality_capabilities_1.py` | `test_quality_benchmarks_1.py` | `test_quality_context_1.py` |
