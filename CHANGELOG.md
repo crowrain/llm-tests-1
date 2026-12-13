@@ -8,6 +8,12 @@ can be checked out and diffed.
 
 ## Unreleased
 
+### Russian benchmark methodology and launch guide
+
+- Added `BENCHMARK_RU.md`, a standalone Russian guide covering all quality and throughput profiles,
+  scoring, metric semantics, A/B statistics, security limitations, launch commands, resume behavior
+  and result publication. Linked it prominently from the main README (`3cc3360`).
+
 ### Throughput concurrency sweep
 
 - Added `sweep_throughput.py` to run one model and workload at multiple isolated concurrency levels.
