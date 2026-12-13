@@ -62,7 +62,7 @@ The coding/math results come from a clean full run. The JSONL contains 1,164 val
 
 ## Published artifacts
 
-The repository includes one summary JSON per profile and `run_metadata.json`. The benchmark summaries record per-case scores, aggregate accuracy, timing distributions, and fixture identity. The test harness and pinned test definitions are in the repository root.
+The repository includes one summary JSON per profile and `run_metadata.json`. The summaries report aggregate and per-category scores, timing distributions, run IDs, and fixture identity. Raw per-case responses and fixture copies are not included on this page; the test harness and pinned test definitions are in the repository root.
 
 - [`summary-capabilities.json`](summary-capabilities.json)
 - [`summary-context.json`](summary-context.json)
