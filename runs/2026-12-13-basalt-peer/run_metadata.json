@@ -1,0 +1,63 @@
+{
+  "run_date": "2026-12-13",
+  "model_display_name": "Basalt Qwen4 35B A3B NVFP4 (2x RTX 5070 Ti, GPU1 primary, peer, ctx 262144)",
+  "model_id": "Qwen4-35B-A3B-NVFP4-Basalt-Peer",
+  "repository": "crowrain/llm-tests-1",
+  "harness_commit": "0cd16dc76c421cfaa496b14300bc38e356e815ad",
+  "host": {
+    "gpu_count": 2,
+    "gpu": "NVIDIA GeForce RTX 5070 Ti",
+    "gpu_memory_mib_each": 16303,
+    "driver": "615.71.09",
+    "os": "Ubuntu 26.04.1 LTS",
+    "runtime": "Basalt v0.7.3"
+  },
+  "quality_request_options": {
+    "temperature": 0,
+    "top_p": 1,
+    "seed": 20260926,
+    "reasoning_effort": "medium",
+    "concurrency": 1,
+    "repeat": 1,
+    "retry_truncated": false
+  },
+  "profiles": {
+    "capabilities": {
+      "run_id": "4870eb91-416e-46e7-afc8-ee5e3618e97c",
+      "total": 36,
+      "correct": 36,
+      "errors": 0,
+      "truncated": 0,
+      "elapsed_seconds": 10.406840183772147
+    },
+    "context": {
+      "run_id": "86bdb4de-a9b9-4e42-a888-75cb756cb8ac",
+      "total": 16,
+      "correct": 16,
+      "errors": 0,
+      "truncated": 0,
+      "elapsed_seconds": 116.30911713978276
+    },
+    "benchmarks": {
+      "run_id": "4effe4ec-b8ec-4a01-9d7b-8722421812c6",
+      "total": 1164,
+      "correct": 1062,
+      "errors": 0,
+      "truncated": 0,
+      "elapsed_seconds": 2395.7862839829177
+    },
+    "throughput": {
+      "run_id": "abbe282b-c305-4f79-8f06-ecb604c29cd7",
+      "load_concurrency": 4,
+      "requests_per_phase": 12,
+      "prompt_chars": [
+        256,
+        4096,
+        16384
+      ],
+      "max_completion_tokens": 256,
+      "elapsed_seconds": 23.591060382779688
+    }
+  },
+  "comparisons_to_other_runs": false
+}
