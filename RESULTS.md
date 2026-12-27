@@ -11,20 +11,6 @@
 
 [Результаты новых профилей](RESULTS-BASALT-QWEN4-2026-12-13.md): Capabilities, Mini-RULER, HumanEval/MBPP/MATH-500 и потоковая производительность.
 
-## Mistral 5 Nano MXFP4 — Basalt Tensor
-
-2026-12-26, Ryzen 9 5900X, 128 ГБ RAM, 2× RTX 5070 Ti 16 ГБ, GPU1 primary,
-P2P включён, Basalt 0.11.0, INT8 KV, spec 4, контекст 524288, vision off.
-Expanded, 266 заданий, 452 с. Ошибок и усечений нет.
-
-| Верно | GSM8K | ARC | MMLU | JSON | Длинный контекст | Decode, ток/с |
-|---:|---:|---:|---:|---:|---:|---:|
-| 256/266 (96,24%) | 96/100 | 96/100 | 48/50 | 12/12 | 4/4 | 342,75 |
-
-Холодный prefill по времени движка составил 3712 / 8123 / 8408 / 8098 ток/с
-для 16K / 64K / 128K / 180K. Каждая длина измерена трижды.
-[Сводка](runs/mistral5-tensor-expanded-20261226/summary-Mistral-5-Nano-Basalt-Tensor.json) · [Prefill](runs/mistral5-tensor-expanded-20261226/prefill-Mistral-5-Nano-Basalt-Tensor.jsonl) · [Ответы](runs/mistral5-tensor-expanded-20261226/results-Mistral-5-Nano-Basalt-Tensor.jsonl)
-
 ## Ryzen 9 5900X + дискретные NVIDIA GPU
 
 Тестовый хост `a5900x-rtx4080`: **AMD Ryzen 9 5900X**, 12 ядер / 24 потока,
@@ -38,6 +24,7 @@ Expanded, 266 заданий, 452 с. Ошибок и усечений нет.
 
 | Дата | Модель и квант | Использование GPU / backend | Верно | GSM8K | ARC | MMLU | JSON | Контекст | Ошибки / усечения | Decode backend, ток/с | Cold prefill backend, ток/с (16K / 64K / 128K / 180K) | Время | Сводка |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---|
+| 2026-12-26 | Mistral 5 Nano **MXFP4** | 2× RTX 5070 Ti; Basalt 0.11.0, tensor, GPU1 primary, P2P, MTP spec 4, KV int8, контекст 524k | 🟩 256/266 (96,24%) | 🟩 96/100 | 🟩 96/100 | 🟩 48/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | 342,75 | 3712,0 / 8123,4 / 8408,4 / 8098,2 | 7:32 | [JSON](runs/mistral5-tensor-expanded-20261226/summary-Mistral-5-Nano-Basalt-Tensor.json) · [prefill](runs/mistral5-tensor-expanded-20261226/prefill-Mistral-5-Nano-Basalt-Tensor.jsonl) · [ответы](runs/mistral5-tensor-expanded-20261226/results-Mistral-5-Nano-Basalt-Tensor.jsonl) |
 | 2026-12-12 | Qwen4-35B-A3B **NVFP4** | 2× RTX 5070 Ti; Capy Flash 0.17.5, TP2, MTP, KV int8, контекст 262k | 🟩 259/266 (97,37%) | 🟩 96/100 | 🟩 98/100 | 🟩 49/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | 403,2 | 5476,6 / 5413,6 / 5322,0 / 5252,0 | 7:37 | [отчёт](runs/2026-12-12-qwen4-35b-expanded/README.md) · [JSON](runs/2026-12-12-qwen4-35b-expanded/summary-capy-flash-qwen4-nvfp4.json) · [prefill](runs/2026-12-12-qwen4-35b-expanded/prefill-capy-flash-qwen4-nvfp4.jsonl) |
 | 2026-12-12 | Qwen4-35B-A3B **NVFP4** | RTX 5070 Ti GPU1; Basalt 0.7.3, KV int8, контекст 262k | 🟩 258/266 (96,99%) | 🟩 97/100 | 🟩 98/100 | 🟩 47/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | 386,9 | 16183,9 / 16015,2 / 15507,0 / 15372,6 | 4:39 | [отчёт](runs/2026-12-12-qwen4-35b-expanded/README.md) · [JSON](runs/2026-12-12-qwen4-35b-expanded/summary-basalt-qwen4-nvfp4.json) · [prefill](runs/2026-12-12-qwen4-35b-expanded/prefill-basalt-qwen4-nvfp4.jsonl) |
 | 2026-12-12 | Qwen4-35B-A3B **MXFP8** | RTX 5070 Ti GPU1; Basalt 0.7.3, KV int8, контекст 262k | 🟩 259/266 (97,37%) | 🟩 97/100 | 🟩 98/100 | 🟩 48/50 | 🟩 12/12 | 🟩 4/4 | 🟩 0 / 🟩 0 | 200,5 | 7654,4 / 9632,3 / 10450,8 / 10390,2 | 8:59 | [отчёт](runs/2026-12-12-qwen4-35b-expanded/README.md) · [JSON](runs/2026-12-12-qwen4-35b-expanded/summary-basalt-qwen4-mxfp8.json) · [prefill](runs/2026-12-12-qwen4-35b-expanded/prefill-basalt-qwen4-mxfp8.jsonl) |
