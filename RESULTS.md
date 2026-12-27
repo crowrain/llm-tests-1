@@ -11,6 +11,20 @@
 
 [Результаты новых профилей](RESULTS-BASALT-QWEN4-2026-12-13.md): Capabilities, Mini-RULER, HumanEval/MBPP/MATH-500 и потоковая производительность.
 
+## Mistral 5 Nano MXFP4 — Basalt Tensor
+
+2026-12-26, Ryzen 9 5900X, 128 ГБ RAM, 2× RTX 5070 Ti 16 ГБ, GPU1 primary,
+P2P включён, Basalt 0.11.0, INT8 KV, spec 4, контекст 524288, vision off.
+Expanded, 266 заданий, 452 с. Ошибок и усечений нет.
+
+| Верно | GSM8K | ARC | MMLU | JSON | Длинный контекст | Decode, ток/с |
+|---:|---:|---:|---:|---:|---:|---:|
+| 256/266 (96,24%) | 96/100 | 96/100 | 48/50 | 12/12 | 4/4 | 342,75 |
+
+Холодный prefill по времени движка составил 3712 / 8123 / 8408 / 8098 ток/с
+для 16K / 64K / 128K / 180K. Каждая длина измерена трижды.
+[Сводка](runs/mistral5-tensor-expanded-20261226/summary-Mistral-5-Nano-Basalt-Tensor.json) · [Prefill](runs/mistral5-tensor-expanded-20261226/prefill-Mistral-5-Nano-Basalt-Tensor.jsonl) · [Ответы](runs/mistral5-tensor-expanded-20261226/results-Mistral-5-Nano-Basalt-Tensor.jsonl)
+
 ## Ryzen 9 5900X + дискретные NVIDIA GPU
 
 Тестовый хост `a5900x-rtx4080`: **AMD Ryzen 9 5900X**, 12 ядер / 24 потока,
