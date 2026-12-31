@@ -1,0 +1,26 @@
+{
+  "model": "Gufo-NemoChonk-Nano-95B-A7B-UD-Q4_K_XL-128k",
+  "backend": "Gufo 0.45.0",
+  "extension": "nemochonk_nano",
+  "context": 131072,
+  "speculative": "mtp",
+  "hardware": "Radeon 8060S / Ryzen AI MAX+ 395",
+  "run_identity": {
+    "schema_version": 2,
+    "profile": "expanded",
+    "fixtures_sha256": "264f93d457e08fd4522d2944813f11cf66805f2c6469ca34070566f8d5f48337",
+    "selection_sha256": "264f93d457e08fd4522d2944813f11cf66805f2c6469ca34070566f8d5f48337",
+    "probe_sha256": "6e670718238961bba0d985dda4122f6a745bd70d07539d678eefb858b6a17f81",
+    "probe_selection_sha256": "6e670718238961bba0d985dda4122f6a745bd70d07539d678eefb858b6a17f81",
+    "request_options": {
+      "temperature": 0,
+      "top_p": 1,
+      "seed": 20260926,
+      "reasoning_effort": "medium",
+      "concurrency": 1,
+      "repeat": 1,
+      "retry_truncated": false,
+      "system_sha256": "0dbe0ad3e7e2fc9d01082ca5096345546a0074157d071e07b07aa8fb012d1563"
+    }
+  }
+}
